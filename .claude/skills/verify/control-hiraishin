@@ -1,0 +1,405 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)
+ROOT=${HIRAISHIN_VERIFY_ROOT:-/tmp/hiraishin-verify}
+STUBS=$REPO/e2e/testdata/bin
+
+die() { echo "control-hiraishin: $*" >&2; exit 2; }
+
+usage() {
+	cat <<'EOF'
+usage: VERIFY_RUN=<name> control-hiraishin <command> [args]
+
+  up                         build bin/hiraishin from this checkout, create the sandbox, run init --yes
+  doctor                     read-only: isolation, build freshness, ledger, owned processes
+  cli [--as STEP] -- ARGS    run hiraishin ARGS in the sandbox; prints stdout/stderr, keeps them as evidence
+  job NAME [BRIEF_TEXT]      create a git worktree fixture and a brief for `run`
+  watch start|stop           background `hiraishin watch --no-sensors` owned by this run
+  tui start [ARGS]           start `hiraishin ARGS` (default: top) in a private tmux server
+  tui wait TEXT [SECONDS]    wait until the TUI screen contains TEXT (default 15s)
+  tui keys KEY...            send tmux keys (p, d, r, Tab, Up, Down, q)
+  tui capture STEP           save the visible screen as evidence
+  tui stop                   kill the private tmux server
+  mcp [--as STEP] TOOL JSON [TOOL JSON ...]   call MCP tools over stdio, keep the JSON-RPC transcript
+  sql [--as STEP] QUERY      read-only query against the sandbox ledger.db
+  paths                      print sandbox, evidence, binary and ledger paths
+  down                       stop everything this run started, delete the sandbox, keep the evidence
+EOF
+}
+
+[ $# -gt 0 ] || { usage; exit 2; }
+case $1 in -h | --help | help) usage; exit 0 ;; esac
+
+if [ -z "${VERIFY_RUN:-}" ]; then
+	[ "$1" = up ] || die "set VERIFY_RUN to the name used with up"
+	VERIFY_RUN=vr-$(date +%Y%m%d-%H%M%S)-$$
+fi
+[[ $VERIFY_RUN =~ ^[A-Za-z0-9._-]+$ ]] || die "VERIFY_RUN must match [A-Za-z0-9._-]+"
+
+RUN_DIR=$ROOT/$VERIFY_RUN
+SB=$RUN_DIR/sandbox
+EV=$RUN_DIR/evidence
+BIN=$SB/bin/hiraishin
+LEDGER=$SB/data/ledger.db
+SOCK=$SB/tmux/verify.sock
+WATCH_PID=$SB/watch.pid
+
+JAIL=(unshare -n --map-current-user env -i
+	HOME="$SB/home"
+	XDG_CONFIG_HOME="$SB/home/.config"
+	XDG_STATE_HOME="$SB/home/.local/state"
+	XDG_DATA_HOME="$SB/home/.local/share"
+	XDG_CACHE_HOME="$SB/home/.cache"
+	HIRAISHIN_CONFIG="$SB/home/.config/hiraishin/preferences.toml"
+	HIRAISHIN_DATA_DIR="$SB/data"
+	TMUX_TMPDIR="$SB/tmux"
+	PATH="$STUBS:/usr/bin:/bin"
+	TERM=xterm-256color
+	LANG=C.UTF-8
+	GIT_AUTHOR_NAME=verify GIT_AUTHOR_EMAIL=verify@example.invalid
+	GIT_COMMITTER_NAME=verify GIT_COMMITTER_EMAIL=verify@example.invalid)
+
+need_sandbox() { [ -x "$BIN" ] || die "no sandbox for VERIFY_RUN=$VERIFY_RUN; run: VERIFY_RUN=$VERIFY_RUN control-hiraishin up"; }
+
+next_step() {
+	local n
+	n=$(($(cat "$EV/.seq" 2>/dev/null || echo 0) + 1))
+	echo "$n" >"$EV/.seq"
+	printf '%03d-%s' "$n" "$1"
+}
+
+record() {
+	local step=$1 code=$2
+	shift 2
+	echo "$code" >"$EV/$step.exit"
+	printf '%s exit=%s %s\n' "$step" "$code" "$*" >>"$EV/index.log"
+	echo "[evidence: $EV/$step.* exit=$code]" >&2
+}
+
+wait_for() {
+	local secs=$1
+	shift
+	timeout "$secs" bash -c 'until "$@"; do sleep 0.2; done' _ "$@"
+}
+
+guard() {
+	local a prev=
+	for a in "$@"; do
+		case $a in
+		--install | --uninstall) die "refused: watch $a runs systemctl --user against the real session" ;;
+		--adapter=orca) die "refused: the orca adapter drives the real Orca app" ;;
+		esac
+		[ "$prev" = --adapter ] && [ "$a" = orca ] && die "refused: the orca adapter drives the real Orca app"
+		prev=$a
+	done
+	return 0
+}
+
+owned_pid() {
+	local pid=$1
+	[ -n "$pid" ] && [ -d "/proc/$pid" ] && [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$BIN" ]
+}
+
+cmd_up() {
+	command -v unshare >/dev/null || die "unshare (util-linux) is required"
+	mkdir -p "$SB/bin" "$SB/home" "$SB/data" "$SB/tmux" "$SB/wt" "$SB/briefs" "$EV"
+	chmod 700 "$SB/tmux"
+	(cd "$REPO" && CGO_ENABLED=0 timeout 10m go build -trimpath -o "$BIN" ./cmd/hiraishin)
+	if [ ! -f "$SB/home/.config/hiraishin/preferences.toml" ]; then
+		local step
+		step=$(next_step init)
+		printf 'hiraishin init --yes\n' >"$EV/$step.cmd"
+		"${JAIL[@]}" timeout 60 "$BIN" init --yes >"$EV/$step.stdout" 2>"$EV/$step.stderr" || {
+			record "$step" $? "hiraishin init --yes"
+			cat "$EV/$step.stderr" >&2
+			die "init failed"
+		}
+		record "$step" 0 "hiraishin init --yes"
+	fi
+	local providers
+	providers=$("${JAIL[@]}" timeout 30 "$BIN" status --json --no-sensors | python3 -I -c 'import json,sys; print(" ".join(p["id"] for p in json.load(sys.stdin)["providers"]))') || die "status --json failed; the sandbox is not usable"
+	[ -n "$providers" ] || die "init detected no providers; are the e2e stubs in $STUBS?"
+	echo "VERIFY_RUN=$VERIFY_RUN"
+	echo "sandbox=$SB"
+	echo "evidence=$EV"
+	echo "binary=$BIN ($("${JAIL[@]}" "$BIN" version))"
+	echo "providers=$providers"
+	echo "ready"
+}
+
+cmd_doctor() {
+	need_sandbox
+	local fail=0 line
+	check() {
+		if eval "$2" >/dev/null 2>&1; then echo "ok   $1"; else
+			echo "FAIL $1"
+			fail=1
+		fi
+	}
+	check "sandbox HOME is not the real HOME ($SB/home)" '[ "$SB/home" != "$HOME" ]'
+	check "binary built from current sources" '[ -z "$(find "$REPO/cmd" "$REPO/internal" "$REPO/go.mod" "$REPO/go.sum" -newer "$BIN" -print -quit)" ]'
+	check "binary version matches HEAD $(git -C "$REPO" rev-parse --short=12 HEAD)" '"${JAIL[@]}" "$BIN" version | grep -q "$(git -C "$REPO" rev-parse --short=12 HEAD)"'
+	check "no network inside the sandbox" '! "${JAIL[@]}" python3 -I -c "import socket; socket.create_connection((\"1.1.1.1\", 443), 2)"'
+	check "no API keys, tokens or session bus in the sandbox env" '! "${JAIL[@]}" env | grep -Eiq "key|token|secret|DBUS|XDG_RUNTIME_DIR|CLAUDE_CONFIG_DIR"'
+	check "provider CLIs resolve to e2e stubs" '[ "$("${JAIL[@]}" sh -c "command -v agy claude codex gemini kimi" | grep -cv "^$STUBS/")" = 0 ]'
+	check "config and ledger live in the sandbox" '[ -f "$SB/home/.config/hiraishin/preferences.toml" ] && [ -f "$LEDGER" ]'
+	if [ -f "$WATCH_PID" ]; then
+		check "watch pid $(cat "$WATCH_PID") is ours and alive" 'owned_pid "$(cat "$WATCH_PID")"'
+	else
+		echo "info watch not started by this run"
+	fi
+	if tmux -S "$SOCK" has-session 2>/dev/null; then echo "info tui tmux server up on $SOCK"; else echo "info no tui session"; fi
+	echo "info $("${JAIL[@]}" "$BIN" version)"
+	"${JAIL[@]}" timeout 30 "$BIN" doctor --json 2>/dev/null | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+bad = ["%s:%s:%s" % (f["category"], f.get("provider", ""), f["name"]) for f in d["findings"] if not f["ok"]]
+print("info hiraishin doctor healthy=%s failing=%s" % (d["healthy"], ",".join(bad) or "none"))' || echo "info hiraishin doctor --json unreadable"
+	[ "$fail" = 0 ] && echo "doctor: ok" || { echo "doctor: problems"; return 1; }
+}
+
+cmd_cli() {
+	need_sandbox
+	local name=cli
+	if [ "${1:-}" = --as ]; then
+		name=${2:?--as needs a step name}
+		shift 2
+	fi
+	[ "${1:-}" = -- ] && shift
+	[ $# -gt 0 ] || die "usage: cli [--as STEP] -- <hiraishin args>"
+	guard "$@"
+	local step code
+	step=$(next_step "$name")
+	{
+		printf 'hiraishin'
+		printf ' %q' "$@"
+		printf '\n'
+	} >"$EV/$step.cmd"
+	set +e
+	"${JAIL[@]}" timeout "${VERIFY_TIMEOUT:-120}" "$BIN" "$@" >"$EV/$step.stdout" 2>"$EV/$step.stderr"
+	code=$?
+	set -e
+	cat "$EV/$step.stdout"
+	cat "$EV/$step.stderr" >&2
+	record "$step" "$code" "$(cat "$EV/$step.cmd")"
+	return "$code"
+}
+
+cmd_job() {
+	need_sandbox
+	local name=${1:?usage: job NAME [BRIEF_TEXT]}
+	[[ $name =~ ^[A-Za-z0-9._-]+$ ]] || die "job name must match [A-Za-z0-9._-]+"
+	local wt=$SB/wt/$name dir=$SB/briefs/$name
+	[ -e "$wt" ] && die "job fixture $name already exists"
+	mkdir -p "$wt" "$dir"
+	"${JAIL[@]}" git -C "$wt" init -q -b main
+	printf 'package app\n' >"$wt/app.go"
+	"${JAIL[@]}" git -C "$wt" add app.go
+	"${JAIL[@]}" git -C "$wt" commit -q -m init
+	printf '%s\n' "${2:-Persist the game state.}" >"$dir/brief.md"
+	echo "worktree=$wt"
+	echo "brief=$dir/brief.md"
+	echo "report=$dir/report.md"
+}
+
+cmd_watch() {
+	need_sandbox
+	case ${1:-} in
+	start)
+		if [ -f "$WATCH_PID" ] && owned_pid "$(cat "$WATCH_PID")"; then die "watch already running (pid $(cat "$WATCH_PID"))"; fi
+		: >"$EV/watch.log"
+		setsid "${JAIL[@]}" "$BIN" watch --no-sensors --interval 200ms --grace 2s </dev/null >>"$EV/watch.log" 2>&1 &
+		echo $! >"$WATCH_PID"
+		wait_for 15 grep -q 'msg=watching' "$EV/watch.log" || die "watch not ready after 15s; see $EV/watch.log"
+		echo "watch pid $(cat "$WATCH_PID") ready; log $EV/watch.log"
+		;;
+	stop)
+		[ -f "$WATCH_PID" ] || die "watch was not started by this run"
+		local pid
+		pid=$(cat "$WATCH_PID")
+		if owned_pid "$pid"; then
+			kill -INT "$pid"
+			wait_for 20 bash -c '! kill -0 "$0" 2>/dev/null' "$pid" || kill -KILL "$pid"
+		fi
+		rm -f "$WATCH_PID"
+		echo "watch stopped; log $EV/watch.log"
+		;;
+	*) die "usage: watch start|stop" ;;
+	esac
+}
+
+cmd_tui() {
+	need_sandbox
+	local sub=${1:-}
+	shift || true
+	case $sub in
+	start)
+		tmux -S "$SOCK" has-session -t tui 2>/dev/null && die "tui already running; tui stop first"
+		[ $# -gt 0 ] || set -- top
+		guard "$@"
+		local q
+		q=$(printf '%q ' "${JAIL[@]}" "$BIN" "$@")
+		tmux -S "$SOCK" new-session -d -s tui -x 120 -y 45 "$q"
+		echo "tui started: hiraishin $*"
+		;;
+	wait)
+		local text=${1:?usage: tui wait TEXT [SECONDS]}
+		wait_for "${2:-15}" bash -c 'tmux -S "$0" capture-pane -p -t tui | grep -qF -- "$1"' "$SOCK" "$text" || {
+			tmux -S "$SOCK" capture-pane -p -t tui 2>/dev/null || true
+			die "screen never showed: $text"
+		}
+		echo "screen shows: $text"
+		;;
+	keys)
+		[ $# -gt 0 ] || die "usage: tui keys KEY..."
+		tmux -S "$SOCK" send-keys -t tui "$@"
+		;;
+	capture)
+		local step
+		step=$(next_step "${1:?usage: tui capture STEP}")
+		tmux -S "$SOCK" capture-pane -p -t tui >"$EV/$step.screen.txt"
+		cat "$EV/$step.screen.txt"
+		record "$step" 0 "tui capture"
+		;;
+	stop)
+		tmux -S "$SOCK" kill-server 2>/dev/null || true
+		echo "tui stopped"
+		;;
+	*) die "usage: tui start|wait|keys|capture|stop" ;;
+	esac
+}
+
+MCP_CLIENT='
+import json, subprocess, sys
+transcript, argv, calls = sys.argv[1], sys.argv[2:sys.argv.index("--")], sys.argv[sys.argv.index("--") + 1:]
+log = open(transcript, "w")
+p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def send(m):
+    log.write(json.dumps({"sent": m}) + "\n")
+    p.stdin.write(json.dumps(m) + "\n")
+    p.stdin.flush()
+def call(i, method, params):
+    send({"jsonrpc": "2.0", "id": i, "method": method, "params": params})
+    while True:
+        line = p.stdout.readline()
+        if not line:
+            sys.exit("mcp server closed stdout")
+        d = json.loads(line)
+        log.write(json.dumps({"received": d}) + "\n")
+        if d.get("id") == i:
+            return d
+init = call(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "control-hiraishin", "version": "0"}})
+print("server", json.dumps(init["result"]["serverInfo"]))
+send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+print("tools", " ".join(t["name"] for t in call(2, "tools/list", {})["result"]["tools"]))
+failed = False
+for n, (tool, args) in enumerate(zip(calls[::2], calls[1::2]), start=3):
+    d = call(n, "tools/call", {"name": tool, "arguments": json.loads(args)})
+    r = d.get("result") or {}
+    err = d.get("error") or r.get("isError")
+    failed = failed or bool(err)
+    print("== %s isError=%s" % (tool, bool(err)))
+    print(d["error"] if d.get("error") else "\n".join(c.get("text", "") for c in r.get("content", [])))
+p.stdin.close()
+p.wait(10)
+sys.exit(1 if failed else 0)
+'
+
+cmd_mcp() {
+	need_sandbox
+	local name=mcp
+	if [ "${1:-}" = --as ]; then
+		name=${2:?--as needs a step name}
+		shift 2
+	fi
+	[ $# -ge 2 ] && [ $(($# % 2)) = 0 ] || die "usage: mcp [--as STEP] TOOL JSON [TOOL JSON ...]"
+	[[ $* == *'"orca"'* ]] && die "refused: the orca adapter drives the real Orca app"
+	local step code
+	step=$(next_step "$name")
+	printf 'mcp %s\n' "$*" >"$EV/$step.cmd"
+	set +e
+	timeout "${VERIFY_TIMEOUT:-120}" python3 -I -c "$MCP_CLIENT" "$EV/$step.jsonl" "${JAIL[@]}" "$BIN" mcp -- "$@" | tee "$EV/$step.stdout"
+	code=${PIPESTATUS[0]}
+	set -e
+	record "$step" "$code" "mcp $*"
+	return "$code"
+}
+
+cmd_sql() {
+	need_sandbox
+	local name=sql
+	if [ "${1:-}" = --as ]; then
+		name=${2:?--as needs a step name}
+		shift 2
+	fi
+	local query=${1:?usage: sql [--as STEP] QUERY}
+	local step code
+	step=$(next_step "$name")
+	printf '%s\n' "$query" >"$EV/$step.cmd"
+	set +e
+	python3 -I -c '
+import json, sqlite3, sys
+c = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+cur = c.execute(sys.argv[2])
+cols = [d[0] for d in cur.description]
+for row in cur:
+    print(json.dumps(dict(zip(cols, row))))' "$LEDGER" "$query" | tee "$EV/$step.stdout"
+	code=${PIPESTATUS[0]}
+	set -e
+	record "$step" "$code" "sql $query"
+	return "$code"
+}
+
+cmd_paths() {
+	echo "VERIFY_RUN=$VERIFY_RUN"
+	echo "sandbox=$SB"
+	echo "evidence=$EV"
+	echo "binary=$BIN"
+	echo "config=$SB/home/.config/hiraishin/preferences.toml"
+	echo "ledger=$LEDGER"
+	echo "tmux_socket=$SOCK"
+}
+
+cmd_down() {
+	[ -d "$RUN_DIR" ] || die "no run $VERIFY_RUN under $ROOT"
+	if [ -d "$SB" ]; then
+		if [ -f "$WATCH_PID" ]; then cmd_watch stop || true; fi
+		tmux -S "$SOCK" kill-server 2>/dev/null || true
+		tmux -S "$SB/tmux/tmux-$(id -u)/default" kill-server 2>/dev/null || true
+		local f g p killed=0
+		for f in "$SB"/data/jobs/*/attempt-*/pgid; do
+			[ -f "$f" ] || continue
+			g=$(tr -d '[:space:]' <"$f")
+			[[ $g =~ ^[0-9]+$ ]] && [ "$g" -gt 1 ] || continue
+			for p in $(pgrep -g "$g" || true); do
+				if tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -qxF "HIRAISHIN_DATA_DIR=$SB/data"; then
+					kill -KILL -- "-$g" 2>/dev/null && killed=$((killed + 1))
+					break
+				fi
+			done
+		done
+		echo "killed $killed agent process group(s) owned by this run"
+		rm -rf "$SB"
+	fi
+	echo "sandbox removed; evidence kept at $EV ($(find "$EV" -type f | wc -l) files)"
+}
+
+cmd=$1
+shift
+case $cmd in
+up) cmd_up "$@" ;;
+doctor) cmd_doctor "$@" ;;
+cli) cmd_cli "$@" ;;
+job) cmd_job "$@" ;;
+watch) cmd_watch "$@" ;;
+tui) cmd_tui "$@" ;;
+mcp) cmd_mcp "$@" ;;
+sql) cmd_sql "$@" ;;
+paths) cmd_paths ;;
+down) cmd_down ;;
+*)
+	usage
+	exit 2
+	;;
+esac
