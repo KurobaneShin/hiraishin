@@ -91,6 +91,7 @@ func TestFixtures(t *testing.T) {
 		{"grok/overloaded.txt", FamilyGrok, Degraded, "", time.Time{}},
 		{"grok/overloaded_error.txt", FamilyGrok, Degraded, "", time.Time{}},
 		{"grok/unavailable.txt", FamilyGrok, Degraded, "", time.Time{}},
+		{"grok/retry_deadline.txt", FamilyGrok, Degraded, "", time.Time{}},
 		{"grok/rate_429.txt", FamilyGrok, Degraded, "", time.Time{}},
 		{"grok/rate_too_many.txt", FamilyGrok, Degraded, "", time.Time{}},
 		{"grok/rate_limit_exceeded.txt", FamilyGrok, Degraded, "", time.Time{}},

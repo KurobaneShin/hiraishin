@@ -25,6 +25,7 @@ Source: printable strings in `grok` 1.0.104 (`~/.grok/bin/grok`), checked 2026-1
 | `overloaded.txt` | temporarily overloaded | DEGRADED 30s |
 | `overloaded_error.txt` | `overloaded_error` | DEGRADED 30s |
 | `unavailable.txt` | temporarily unavailable | DEGRADED 30s |
+| `retry_deadline.txt` | live headless exit, 2026-12-07: `"error_kind": "retry_deadline"` | DEGRADED 30s |
 | `rate_429.txt` | `status 429` | DEGRADED 1m |
 | `rate_too_many.txt` | `too many requests` | DEGRADED 1m |
 | `rate_limit_exceeded.txt` | `rate_limit_exceeded` | DEGRADED 1m |
