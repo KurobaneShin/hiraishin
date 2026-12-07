@@ -45,6 +45,7 @@ type Window struct {
 	UsedPct       *float64           `json:"used_pct"`
 	ResetsAt      time.Time          `json:"resets_at,omitzero"`
 	Confidence    string             `json:"confidence"`
+	Source        string             `json:"source,omitempty"`
 	Forecast      *forecast.Forecast `json:"forecast,omitempty"`
 	BurnReadyIn   time.Duration      `json:"-"`
 }

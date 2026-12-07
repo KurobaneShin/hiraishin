@@ -138,6 +138,134 @@ func TestDoctorReportsStaleSensors(t *testing.T) {
 	}
 }
 
+func TestDoctorGrokLoginModelAndOutputRegex(t *testing.T) {
+	enabled := true
+	mk := func(model string) config.Provider {
+		return config.Provider{
+			Enabled: &enabled, Harness: config.HarnessGrokBuild, Model: model,
+			QualityTier: 4, ScarcityTier: 3, SpeedTier: 4, MaxConcurrent: 2, CostClass: "subscription",
+			Sensor:  config.Sensor{Mode: "output_regex", PollIntervalSec: 120},
+			Windows: []config.Window{{Name: "weekly", Kind: "fixed_reset", DurationHours: 168}},
+		}
+	}
+	cfg := &config.Config{
+		SchemaVersion: 1,
+		General:       config.General{DefaultTerminalAdapter: "process", ActiveProfile: "balanced", WarnUsedPct: 85, ReserveUsedPct: 98},
+		Providers: map[string]config.Provider{
+			"grok":         mk("grok-4.7"),
+			"grok-miss":    mk("not-a-real-model"),
+			"grok-default": mk(""),
+		},
+		Roles: map[string]config.Role{"default": {AllowedProviders: []string{"grok", "grok-miss", "grok-default"}, MinQualityTier: 2}},
+	}
+	l, now := openLedger(t)
+	home := t.TempDir()
+	mkdir(t, filepath.Join(home, ".grok"))
+	writeFile(t, filepath.Join(home, ".grok", "auth.json"), `{
+		"https://auth.x.ai::00000000-0000-0000-0000-000000000000": {
+			"key": "super-secret-token",
+			"refresh_token": "refresh-secret",
+			"expires_at": "2026-12-08T01:03:52.053293748Z",
+			"email": "hidden@example.com",
+			"user_id": "uid-secret"
+		}
+	}`)
+	writeFile(t, filepath.Join(home, ".grok", "models_cache.json"), `{"models":{"grok-4.7":{"display_name":"Grok"},"grok-4.7-build-fast":{}}}`)
+	deps := doctor.Deps{
+		Now: now,
+		LookPath: func(name string) (string, error) {
+			if name == "grok" {
+				return "/bin/grok", nil
+			}
+			return "", exec.ErrNotFound
+		},
+		ReadFile: os.ReadFile,
+		Stat:     os.Stat,
+		Getenv: func(k string) string {
+			if k == "HOME" {
+				return home
+			}
+			return ""
+		},
+	}
+	report, err := doctor.Check(context.Background(), cfg, l.Reader(), deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := render(report)
+	for _, secret := range []string{"super-secret-token", "refresh-secret", "hidden@example.com", "uid-secret"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("doctor output leaked %q", secret)
+		}
+	}
+	var binOK, authOK, modelOK, modelMiss, modelDefault, sensorOK int
+	for _, c := range report.Findings {
+		switch {
+		case c.Category == "binary" && c.Name == "grok" && c.OK:
+			binOK++
+		case c.Category == "auth" && c.Name == "grok login" && c.OK && strings.Contains(c.Detail, "valid until 2026-12-08T01:03:52Z"):
+			authOK++
+		case c.Category == "model" && c.Provider == "grok" && c.OK && c.Detail == "grok-4.7":
+			modelOK++
+		case c.Category == "model" && c.Provider == "grok-miss" && !c.OK && strings.Contains(c.Detail, "not in"):
+			modelMiss++
+		case c.Category == "model" && c.Provider == "grok-default" && c.OK && c.Detail == "CLI default":
+			modelDefault++
+		case c.Category == "sensor" && c.OK && strings.Contains(c.Detail, "limits come from output"):
+			sensorOK++
+		}
+	}
+	if binOK != 3 || authOK != 3 || modelOK != 1 || modelMiss != 1 || modelDefault != 1 || sensorOK != 3 {
+		t.Fatalf("findings = %+v", report.Findings)
+	}
+
+	writeFile(t, filepath.Join(home, ".grok", "auth.json"), `{
+		"https://auth.x.ai::00000000-0000-0000-0000-000000000000": {
+			"key": "super-secret-token",
+			"refresh_token": "refresh-secret",
+			"expires_at": "2020-01-01T00:00:00Z"
+		}
+	}`)
+	report, err = doctor.Check(context.Background(), cfg, l.Reader(), deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refreshed bool
+	for _, c := range report.Findings {
+		if c.Category == "auth" && c.Provider == "grok" && c.OK && strings.Contains(c.Detail, "refreshes") {
+			refreshed = true
+		}
+	}
+	if !refreshed {
+		t.Fatalf("expired refreshable token: %+v", report.Findings)
+	}
+
+	if err := os.Remove(filepath.Join(home, ".grok", "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	report, err = doctor.Check(context.Background(), cfg, l.Reader(), deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range report.Findings {
+		if c.Category == "auth" && c.Provider == "grok" && (c.OK || !strings.Contains(c.Detail, "not logged in")) {
+			t.Fatalf("missing auth = %+v", c)
+		}
+	}
+
+	writeFile(t, filepath.Join(home, ".grok", "models_cache.json"), `{"models":["grok-4.7","grok-4.5"]}`)
+	cfg.Providers = map[string]config.Provider{"grok": cfg.Providers["grok"]}
+	report, err = doctor.Check(context.Background(), cfg, l.Reader(), deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range report.Findings {
+		if c.Category == "model" && c.Provider == "grok" && !c.OK {
+			t.Fatalf("list cache rejected a listed model: %+v", c)
+		}
+	}
+}
+
 func TestDoctorChecksIntegrationReachability(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.Integrations.QMD = &config.QMD{Enabled: true}
@@ -394,5 +522,50 @@ func TestDoctorProbesTheAIMemoryServerTheEngineUses(t *testing.T) {
 	}
 	if probed != config.DefaultAIMemoryURL {
 		t.Fatalf("probed %q, want the engine default %q", probed, config.DefaultAIMemoryURL)
+	}
+}
+
+func TestDoctorShowsTheClaudeAccountAndWhereEachWindowCameFrom(t *testing.T) {
+	cfg := testConfig(t)
+	twin := cfg.Providers["claude-opus"]
+	twin.SharedQuotaPool = "mine"
+	cfg.Providers["claude-twin"] = twin
+	team := config.Account{Plan: "team", Tier: "default_claude_max_5x", OrgID: "33333333-cccc-4ccc-8ccc-000000000001", AccountID: "acct-1", Email: "dev@example.com"}
+	cfg = cfg.WithAccounts(map[string]config.Account{"claude-opus": team, "claude-twin": team})
+	l, now := openLedger(t)
+	mustAppend(t, l, ledger.Event{ProviderID: "claude-opus", Source: ledger.SourceConfig, Payload: ledger.ProviderConfigured{Harness: config.HarnessClaudeCode}})
+	mustAppend(t, l, ledger.Event{ProviderID: "claude-opus", Source: ledger.SourceSensor, Payload: ledger.QuotaSampled{WindowName: "weekly", WindowKind: "fixed_reset", UsedPct: ptrF(48), Confidence: ledger.ConfidenceExact}})
+	report, err := doctor.Check(context.Background(), cfg, l.Reader(), doctor.Deps{Now: now, LookPath: func(string) (string, error) { return "", nil }, ReadFile: func(string) ([]byte, error) { return nil, os.ErrNotExist }, Getenv: func(string) string { return "" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := render(report)
+	for _, want := range []string{
+		"[ok] account:claude-opus/team - d***@example.com · org 33333333 · tier default_claude_max_5x · pool claude-33333333-acct-1 (from account) · windows 5h plan, weekly observed",
+		"[FAIL] account:claude-twin/shared pool - same Claude account as claude-opus but shared_quota_pool \"mine\"",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "dev@example.com") {
+		t.Error("doctor printed the full email")
+	}
+}
+
+func TestDoctorFailsWhenTheConfigHidesAWindowTheAccountHas(t *testing.T) {
+	cfg := testConfig(t)
+	p := cfg.Providers["claude-opus"]
+	p.Windows = []config.Window{{Name: "weekly", Kind: "fixed_reset", DurationHours: 168}}
+	cfg.Providers["claude-opus"] = p
+	cfg = cfg.WithAccounts(map[string]config.Account{"claude-opus": {Plan: "team", OrgID: "org", AccountID: "acct"}})
+	l, now := openLedger(t)
+	report, err := doctor.Check(context.Background(), cfg, l.Reader(), doctor.Deps{Now: now, LookPath: func(string) (string, error) { return "", nil }, ReadFile: func(string) ([]byte, error) { return nil, os.ErrNotExist }, Getenv: func(string) string { return "" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[FAIL] account:claude-opus/windows - the team account has 5h but [[providers.claude-opus.windows]] lists only weekly, so the quota brake ignores 5h: remove the windows list or add 5h"
+	if out := render(report); !strings.Contains(out, want) {
+		t.Errorf("doctor output lacks %q:\n%s", want, out)
 	}
 }

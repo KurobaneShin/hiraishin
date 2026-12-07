@@ -16,6 +16,7 @@ import (
 
 	"github.com/KurobaneShin/hiraishin/internal/config"
 	"github.com/KurobaneShin/hiraishin/internal/engine"
+	"github.com/KurobaneShin/hiraishin/internal/sensor"
 )
 
 type Env struct {
@@ -103,7 +104,12 @@ func args(n int, names string) cobra.PositionalArgs {
 }
 
 func (a *app) open(ctx context.Context) (*engine.Engine, error) {
-	return engine.Open(ctx, a.paths, a.env.Now)
+	e, err := engine.Open(ctx, a.paths, a.env.Now)
+	if err != nil {
+		return nil, err
+	}
+	e.UseAccounts(sensor.NewAccountReader(a.env.Getenv("HOME")).Read)
+	return e, nil
 }
 
 func versionCmd() *cobra.Command {

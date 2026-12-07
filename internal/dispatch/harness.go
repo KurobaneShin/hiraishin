@@ -23,7 +23,7 @@ type Command struct {
 
 func CanResume(harness string) bool {
 	switch harness {
-	case config.HarnessClaudeCode, config.HarnessGLMClaude, config.HarnessKimiNative, config.HarnessOpenCode, config.HarnessAgy, config.HarnessCodex, config.HarnessGeminiCLI:
+	case config.HarnessClaudeCode, config.HarnessGLMClaude, config.HarnessKimiNative, config.HarnessOpenCode, config.HarnessAgy, config.HarnessCodex, config.HarnessGeminiCLI, config.HarnessGrokBuild:
 		return true
 	}
 	return false
@@ -82,6 +82,11 @@ func Build(p config.Provider, worktree, resumeSession string) (Command, error) {
 		c.Argv = []string{"gemini", "-p", promptArg, "--output-format", "stream-json", "--yolo"}
 		opt("--resume", resumeSession)
 		opt("--model", p.Model)
+	case config.HarnessGrokBuild:
+		c.Argv = []string{"grok", "-p", promptArg, "--output-format", "stream-json", "--always-approve"}
+		opt("--resume", resumeSession)
+		opt("--model", p.Model)
+		opt("--reasoning-effort", p.Effort)
 	default:
 		return Command{}, fmt.Errorf("%w: %s", ErrUnsupportedHarness, p.Harness)
 	}

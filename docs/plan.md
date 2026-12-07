@@ -88,7 +88,7 @@ Go single static binary (concurrent watchers, user's stack), pure-Go SQLite, TOM
 - [README](../README.md): overview, perishable-quota concept, 20-line intended CLI quickstart, principles, design-phase status.
 - [Architecture](architecture.md): components, SQLite event-ledger schema, event types, provider & job state machines, and Mermaid sequence diagrams (dispatch, mid-job exhaustion, reset).
 - [User Preferences & Scoring](preferences.md): full commented TOML schema, 3 complete example configs, scoring formula, bounded learning & freeze, `why` output format, and runtime commands.
-- [Providers & Harnesses](providers/README.md): per-provider specifications (`claude-code`, `kimi` native + OpenCode, `glm` native/Claude-compatible + OpenCode, `antigravity-agy`, `codex`, `gemini-cli`) with launch/resume flags, windows, usage sensing, exact error fixtures, ToS quotes/URLs, and open risks.
+- [Providers & Harnesses](providers/README.md): per-provider specifications (`claude-code`, `kimi` native + OpenCode, `glm` native/Claude-compatible + OpenCode, `antigravity-agy`, `codex`, `gemini-cli`, `grok-build`) with launch/resume flags, windows, usage sensing, exact error fixtures, ToS quotes/URLs, and open risks.
 - [Optional Stack Integrations](integrations.md): concrete adapter interfaces and absent-tool fallbacks for `ai-memory`, `qmd`, and `graphify`.
 - [Prior Art Survey](prior-art.md): expanded feature matrix and reuse analysis (including `quota-axi` MIT license and CLI/library surface).
 - [Architecture Decision Records](adr/README.md): Nygard-style ADRs (`0001` no proxy, `0002` Go single binary, `0003` SQLite event ledger, `0004` worktree as checkpoint, `0005` user preferences over learned scores, `0006` local only).

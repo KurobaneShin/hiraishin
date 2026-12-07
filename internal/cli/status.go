@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/KurobaneShin/hiraishin/internal/config"
 	"github.com/KurobaneShin/hiraishin/internal/engine"
 	"github.com/KurobaneShin/hiraishin/internal/forecast"
 	"github.com/KurobaneShin/hiraishin/internal/ledger"
@@ -28,6 +29,7 @@ type statusWindow struct {
 	ResetsAt           time.Time          `json:"resets_at,omitzero"`
 	ResetsInSeconds    *int64             `json:"resets_in_seconds"`
 	Confidence         string             `json:"confidence"`
+	Source             string             `json:"source,omitempty"`
 	Forecast           *forecast.Forecast `json:"forecast,omitempty"`
 	BurnReadyInSeconds *int64             `json:"burn_ready_in_seconds,omitempty"`
 }
@@ -43,6 +45,15 @@ type statusProvider struct {
 	CooldownUntil time.Time                    `json:"cooldown_until,omitzero"`
 	Windows       []statusWindow               `json:"windows"`
 	LastError     string                       `json:"last_error,omitempty"`
+	Account       *statusAccount               `json:"account,omitempty"`
+}
+
+type statusAccount struct {
+	Plan       string `json:"plan"`
+	Tier       string `json:"tier,omitempty"`
+	Email      string `json:"email"`
+	Org        string `json:"org"`
+	PoolSource string `json:"pool_source"`
 }
 
 type statusDoc struct {
@@ -190,8 +201,14 @@ func buildStatus(snap []scheduler.Provider, rows []ledger.ProviderRow, burn map[
 		if !p.Config.IsEnabled() {
 			sp.State = "DISABLED"
 		}
+		if a := p.Config.Account; a != nil {
+			sp.Account = &statusAccount{Plan: a.Plan, Tier: a.Tier, Email: a.MaskedEmail(), Org: a.ShortOrg(), PoolSource: config.WindowFromConfig}
+			if p.Config.PoolFromAccount {
+				sp.Account.PoolSource = "account"
+			}
+		}
 		for _, w := range p.Windows {
-			sw := statusWindow{Name: w.Name, Kind: w.Kind, UsedPct: w.UsedPct, ResetsAt: w.ResetsAt, Confidence: w.Confidence, Forecast: w.Forecast}
+			sw := statusWindow{Name: w.Name, Kind: w.Kind, UsedPct: w.UsedPct, ResetsAt: w.ResetsAt, Confidence: w.Confidence, Source: w.Source, Forecast: w.Forecast}
 			if !w.ResetsAt.IsZero() {
 				secs := int64(w.ResetsAt.Sub(now).Seconds())
 				sw.ResetsInSeconds = &secs
@@ -216,6 +233,9 @@ func renderStatus(out io.Writer, doc statusDoc, warn, reserve float64, pal palet
 	for _, pool := range pools {
 		group := members[pool]
 		fmt.Fprintf(&b, "\n %s\n", pal.paint(bold, clean(pool)))
+		for _, line := range accountLines(group) {
+			fmt.Fprintf(&b, "   %s\n", pal.paint(dim, line))
+		}
 		_, windows := poolWindows(group)
 		for _, w := range windows {
 			fmt.Fprintf(&b, "   %-7s %s %s", clean(w.Name), bar(w.UsedPct, barWidth, warn, reserve, pal), pal.paint(level(w.UsedPct, warn, reserve), fmt.Sprintf("%4s", percent(w.UsedPct))))
@@ -224,6 +244,9 @@ func renderStatus(out io.Writer, doc statusDoc, warn, reserve float64, pal palet
 			}
 			if w.Confidence != "" && w.Confidence != ledger.ConfidenceExact {
 				fmt.Fprintf(&b, "  %s", pal.paint(dim, clean(w.Confidence)))
+			}
+			if w.Source != "" {
+				fmt.Fprintf(&b, "  %s", pal.paint(dim, "from "+clean(w.Source)))
 			}
 			b.WriteString(windowOutlook(w, windows, doc.WatchRunning, pal))
 			b.WriteString("\n")
@@ -254,6 +277,19 @@ func renderStatus(out io.Writer, doc statusDoc, warn, reserve float64, pal palet
 	fmt.Fprintf(&b, "\n %s\n", pal.paint(dim, "jobs = running/max at once per provider · how routing works: hiraishin help routing"))
 	_, err := io.WriteString(out, b.String())
 	return err
+}
+
+func accountLines(group []statusProvider) []string {
+	var out []string
+	for _, p := range group {
+		if a := p.Account; a != nil {
+			line := clean(fmt.Sprintf("%s · %s · org %s · pool from %s", a.Plan, a.Email, a.Org, a.PoolSource))
+			if !slices.Contains(out, line) {
+				out = append(out, line)
+			}
+		}
+	}
+	return out
 }
 
 func windowOutlook(w statusWindow, all []statusWindow, watching bool, pal palette) string {

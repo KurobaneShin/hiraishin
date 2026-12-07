@@ -175,32 +175,32 @@ func TestParseLiveEndpoints(t *testing.T) {
 	assertSample(t, z[0], "5h", 9, time.UnixMilli(1795310029392).UTC())
 	assertSample(t, z[1], "weekly", 94, time.UnixMilli(1795440447983).UTC())
 
-	c, err := ParseClaudeUsage(fixture(t, "endpoint/claude_oauth_usage.json"))
+	c, err := ParseClaudeUsage(fixture(t, "endpoint/claude_oauth_usage.json"), false)
 	if err != nil || len(c) != 2 {
 		t.Fatalf("claude = %+v, %v", c, err)
 	}
 	assertSample(t, c[0], "5h", 51, time.Date(2026, 11, 22, 1, 10, 0, 237155000, time.UTC))
 	assertSample(t, c[1], "weekly", 41, time.Date(2026, 11, 24, 4, 0, 0, 237174000, time.UTC))
 
-	noSession, err := ParseClaudeUsage(fixture(t, "endpoint/claude_oauth_usage_no_5h.json"))
+	noSession, err := ParseClaudeUsage(fixture(t, "endpoint/claude_oauth_usage_no_5h.json"), false)
 	if err != nil || len(noSession) != 1 {
 		t.Fatalf("claude plan without a session limit = %+v, %v, want the weekly window only", noSession, err)
 	}
 	assertSample(t, noSession[0], "weekly", 86, time.Date(2026, 11, 25, 1, 59, 59, 525174000, time.UTC))
 
-	idle, err := ParseClaudeUsage([]byte(`{"five_hour":null,"seven_day":{"utilization":10,"resets_at":"2026-11-24T04:00:00Z"},"limits":[{"kind":"session","percent":0},{"kind":"weekly_all","percent":10}]}`))
+	idle, err := ParseClaudeUsage([]byte(`{"five_hour":null,"seven_day":{"utilization":10,"resets_at":"2026-11-24T04:00:00Z"},"limits":[{"kind":"session","percent":0},{"kind":"weekly_all","percent":10}]}`), false)
 	if err != nil || len(idle) != 2 {
 		t.Fatalf("claude with an idle session limit = %+v, %v", idle, err)
 	}
 	assertSample(t, idle[0], "5h", 0, time.Time{})
 
-	legacy, err := ParseClaudeUsage([]byte(`{"five_hour":null,"seven_day":{"utilization":10,"resets_at":"2026-11-24T04:00:00Z"}}`))
+	legacy, err := ParseClaudeUsage([]byte(`{"five_hour":null,"seven_day":{"utilization":10,"resets_at":"2026-11-24T04:00:00Z"}}`), false)
 	if err != nil || len(legacy) != 2 {
 		t.Fatalf("claude usage without a limits list = %+v, %v", legacy, err)
 	}
 	assertSample(t, legacy[0], "5h", 0, time.Time{})
 
-	if _, err := ParseClaudeUsage([]byte(`{"five_hour":null,"seven_day":null}`)); err == nil {
+	if _, err := ParseClaudeUsage([]byte(`{"five_hour":null,"seven_day":null}`), true); err == nil {
 		t.Error("want error when no Claude window is present")
 	}
 }
@@ -289,6 +289,38 @@ func TestProbeAgyRunsUsageCommand(t *testing.T) {
 	want := "env AGY_CLI_DISABLE_AUTO_UPDATE=true agy -p /usage --output-format json --print-timeout 20s"
 	if strings.Join(got, " ") != want {
 		t.Errorf("command = %q, want %q", strings.Join(got, " "), want)
+	}
+}
+
+func TestParseGrokUsage(t *testing.T) {
+	brt := time.FixedZone("BRT", -3*3600)
+	s, err := ParseGrokUsage(fixture(t, "grok/usage_panel.txt"), time.Date(2026, 12, 7, 19, 6, 0, 0, brt))
+	if err != nil || len(s) != 1 || s[0].Kind != "fixed_reset" || s[0].Tier != "cli" {
+		t.Fatalf("grok = %+v, %v", s, err)
+	}
+	assertSample(t, s[0], "weekly", 64, time.Date(2026, 12, 14, 15, 45, 0, 0, time.UTC))
+	late, err := ParseGrokUsage([]byte("Weekly limit (SuperGrok)\n██ 3%\nResets: January 2, 08:00\n"), time.Date(2026, 12, 30, 10, 0, 0, 0, brt))
+	if err != nil || late[0].ResetsAt.Year() != 2027 {
+		t.Errorf("reset across new year = %+v, %v", late, err)
+	}
+	if _, err := ParseGrokUsage([]byte("Session usage is unavailable until the session starts\n"), time.Now()); err == nil {
+		t.Error("want error when the panel has no weekly limit")
+	}
+}
+
+func TestProbeGrokScrapesUsagePanel(t *testing.T) {
+	var got []string
+	p := &Probe{Now: time.Now, Home: t.TempDir(), Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		got = append([]string{name}, args...)
+		return fixture(t, "grok/usage_panel.txt"), nil
+	}}
+	prov := config.Provider{Harness: config.HarnessGrokBuild, Sensor: config.Sensor{Mode: "auto"}}
+	s, err := p.Sample(context.Background(), prov)
+	if err != nil || len(s) != 1 || s[0].Window != "weekly" {
+		t.Fatalf("samples = %+v, %v", s, err)
+	}
+	if len(got) != 3 || got[0] != "bash" || got[1] != "-c" || !strings.Contains(got[2], "/usage") {
+		t.Errorf("command = %q", got)
 	}
 }
 

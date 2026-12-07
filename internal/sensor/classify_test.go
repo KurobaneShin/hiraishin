@@ -76,6 +76,32 @@ func TestFixtures(t *testing.T) {
 		{"gemini/quota_daily.jsonl", FamilyGemini, Exhausted, "daily_rpd", time.Date(2026, 11, 22, 8, 0, 0, 0, time.UTC)},
 		{"gemini/auth_401.txt", FamilyGemini, AuthError, "", time.Time{}},
 		{"gemini/stream_normal.jsonl", FamilyGemini, "", "", time.Time{}},
+		{"grok/limit_weekly.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/limit_free.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/limit_free_usage.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/limit_usage.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/limit_balance.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/limit_credits.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/limit_subscription.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/limit_free_token.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/limit_spending.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/limit_team.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/limit_credit_plan.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/limit_plan_rate.txt", FamilyGrok, Exhausted, "weekly", time.Time{}},
+		{"grok/overloaded.txt", FamilyGrok, Degraded, "", time.Time{}},
+		{"grok/overloaded_error.txt", FamilyGrok, Degraded, "", time.Time{}},
+		{"grok/unavailable.txt", FamilyGrok, Degraded, "", time.Time{}},
+		{"grok/retry_deadline.txt", FamilyGrok, Degraded, "", time.Time{}},
+		{"grok/rate_429.txt", FamilyGrok, Degraded, "", time.Time{}},
+		{"grok/rate_too_many.txt", FamilyGrok, Degraded, "", time.Time{}},
+		{"grok/rate_limit_exceeded.txt", FamilyGrok, Degraded, "", time.Time{}},
+		{"grok/auth_signed_out.txt", FamilyGrok, AuthError, "", time.Time{}},
+		{"grok/auth_invalid_key.txt", FamilyGrok, AuthError, "", time.Time{}},
+		{"grok/auth_failed.txt", FamilyGrok, AuthError, "", time.Time{}},
+		{"grok/auth_401.txt", FamilyGrok, AuthError, "", time.Time{}},
+		{"grok/permission_required.txt", FamilyGrok, "", "", time.Time{}},
+		{"grok/max_turns.txt", FamilyGrok, "", "", time.Time{}},
+		{"grok/stream_normal.jsonl", FamilyGrok, "", "", time.Time{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.fixture, func(t *testing.T) {
@@ -167,11 +193,38 @@ func TestFamilyOf(t *testing.T) {
 		{config.Provider{Harness: config.HarnessOpenCode, HarnessAgent: "glm-strong", Model: "zai-coding-plan/glm-5.3"}, FamilyGLM},
 		{config.Provider{Harness: config.HarnessCodex}, FamilyCodex},
 		{config.Provider{Harness: config.HarnessGeminiCLI}, FamilyGemini},
+		{config.Provider{Harness: config.HarnessGrokBuild}, FamilyGrok},
 		{config.Provider{Harness: "unknown"}, FamilyUnknown},
 	}
 	for _, tt := range tests {
 		if got := FamilyOf(tt.p); got != tt.want {
 			t.Errorf("FamilyOf(%+v) = %q, want %q", tt.p, got, tt.want)
+		}
+	}
+}
+
+func TestGrokRuleOrder(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	over, ok := Classify(FamilyGrok, "Grok is temporarily overloaded. Please try again in a moment. (HTTP 429)", now)
+	if !ok || over.Pattern != "grok.overloaded" || over.Kind != Degraded || over.Cooldown != 30*time.Second {
+		t.Fatalf("overloaded+429 = %+v", over)
+	}
+	team, ok := Classify(FamilyGrok, "You\u2019ve hit your team\u2019s API rate limit. Ask a team admin to purchase more", now)
+	if !ok || team.Pattern != "grok.limit_weekly" || team.Kind != Exhausted || team.Window != "weekly" {
+		t.Fatalf("team rate limit = %+v", team)
+	}
+	rate, ok := Classify(FamilyGrok, "rate_limit_exceeded", now)
+	if !ok || rate.Pattern != "grok.rate_429" || rate.Kind != Degraded || rate.Cooldown != time.Minute {
+		t.Fatalf("429 = %+v", rate)
+	}
+	for _, line := range []string{
+		"Weekly limit",
+		"Monthly limit",
+		"subagent turn rate limited; waiting",
+		"permission required: Edit calc.py was not run, as a headless run cannot ask for approval",
+	} {
+		if sig, ok := Classify(FamilyGrok, line, now); ok {
+			t.Fatalf("%q matched %+v", line, sig)
 		}
 	}
 }
@@ -201,6 +254,7 @@ func TestSessionIDFromRealOutput(t *testing.T) {
 		"glm/claude_session.jsonl":    "27188b27-d2ef-458e-a60d-3c77fc5ce8cd",
 		"codex/exec_session.jsonl":    "0199a213-81c0-7800-8aa1-bbab2a035a53",
 		"gemini/stream_session.jsonl": "a1b2c3d4-5678-90ab-cdef-1234567890ab",
+		"grok/stream_normal.jsonl":    "01a251ff-426a-7442-9485-8224aacab96e",
 	} {
 		b, err := os.ReadFile(filepath.Join("testdata", "fixtures", fixture))
 		if err != nil {

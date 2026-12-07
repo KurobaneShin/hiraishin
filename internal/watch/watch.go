@@ -78,6 +78,9 @@ func (w *Watcher) Tick(ctx context.Context) (int, error) {
 	} else if reloaded {
 		w.log.Info("preferences reloaded", "path", e.Paths.Config)
 	}
+	if e.RefreshAccounts() {
+		w.log.Info("claude accounts changed", "pools", accountPools(e.Cfg))
+	}
 	if err := e.Maintain(ctx); err != nil {
 		return 0, err
 	}
@@ -132,6 +135,16 @@ func (w *Watcher) Tick(ctx context.Context) (int, error) {
 	}
 	active, err := e.Ledger.Reader().Jobs(ctx, ledger.JobRunningState, ledger.JobFailingOverState)
 	return len(active), err
+}
+
+func accountPools(cfg *config.Config) []string {
+	var out []string
+	for _, id := range cfg.ProviderIDs() {
+		if p := cfg.Providers[id]; p.Account != nil {
+			out = append(out, id+"="+p.Account.Plan+":"+p.SharedQuotaPool)
+		}
+	}
+	return out
 }
 
 func (w *Watcher) check(ctx context.Context, job ledger.JobRow, att ledger.AttemptRow) error {
@@ -535,7 +548,7 @@ func (w *Watcher) Due(ctx context.Context) ([]string, error) {
 	}
 	sampled := map[string]time.Time{}
 	for _, win := range wins {
-		if win.SampledAt.After(sampled[win.ProviderID]) {
+		if win.Confidence != ledger.ConfidenceInferred && win.SampledAt.After(sampled[win.ProviderID]) {
 			sampled[win.ProviderID] = win.SampledAt
 		}
 	}

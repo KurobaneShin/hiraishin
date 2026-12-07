@@ -11,12 +11,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/KurobaneShin/hiraishin/internal/config"
 	"github.com/KurobaneShin/hiraishin/internal/dispatch"
 	"github.com/KurobaneShin/hiraishin/internal/ledger"
+	"github.com/KurobaneShin/hiraishin/internal/scheduler"
 )
 
 type Deps struct {
@@ -89,7 +91,7 @@ func Check(ctx context.Context, cfg *config.Config, r *ledger.Tx, deps Deps) (Re
 	}
 	sampled := map[string]time.Time{}
 	for _, w := range windows {
-		if w.SampledAt.After(sampled[w.ProviderID]) {
+		if w.Confidence != ledger.ConfidenceInferred && w.SampledAt.After(sampled[w.ProviderID]) {
 			sampled[w.ProviderID] = w.SampledAt
 		}
 	}
@@ -100,6 +102,8 @@ func Check(ctx context.Context, cfg *config.Config, r *ledger.Tx, deps Deps) (Re
 	checks := []Finding{}
 	checks = append(checks, binaryFindings(cfg, deps.LookPath)...)
 	checks = append(checks, authFindings(cfg, state, deps)...)
+	checks = append(checks, modelFindings(cfg, deps)...)
+	checks = append(checks, accountFindings(cfg, rows, windows)...)
 	checks = append(checks, sensorFindings(cfg, sampled, deps.Now)...)
 	if deps.WatchRunning != nil {
 		checks = append(checks, watchFinding(deps.WatchRunning()))
@@ -114,6 +118,66 @@ func Check(ctx context.Context, cfg *config.Config, r *ledger.Tx, deps Deps) (Re
 		}
 	}
 	return Report{Healthy: healthy, Findings: checks}, nil
+}
+
+func accountFindings(cfg *config.Config, rows []ledger.ProviderRow, windows []ledger.WindowRow) []Finding {
+	var out []Finding
+	firstOnAccount := map[[2]string]string{}
+	for _, p := range scheduler.Snapshot(cfg, rows, windows) {
+		a := p.Config.Account
+		if a == nil || !p.Config.IsEnabled() {
+			continue
+		}
+		poolFrom := config.WindowFromConfig
+		if p.Config.PoolFromAccount {
+			poolFrom = "account"
+		}
+		var ws []string
+		for _, w := range p.Windows {
+			ws = append(ws, w.Name+" "+w.Source)
+		}
+		detail := fmt.Sprintf("%s · org %s · tier %s · pool %s (from %s) · windows %s", a.MaskedEmail(), a.ShortOrg(), cmp.Or(a.Tier, "unknown"), p.Config.SharedQuotaPool, poolFrom, cmp.Or(strings.Join(ws, ", "), "none"))
+		out = append(out, Finding{Category: "account", Provider: p.ID, Name: cmp.Or(a.Plan, "unknown plan"), OK: true, Detail: detail})
+		if f, ok := hiddenWindows(p.ID, p.Config, windows); ok {
+			out = append(out, f)
+		}
+		key := [2]string{a.OrgID, a.AccountID}
+		first, seen := firstOnAccount[key]
+		if !seen {
+			firstOnAccount[key] = p.ID
+			continue
+		}
+		if pool := cfg.Providers[first].SharedQuotaPool; pool != p.Config.SharedQuotaPool {
+			out = append(out, Finding{Category: "account", Provider: p.ID, Name: "shared pool", Detail: fmt.Sprintf("same Claude account as %s but shared_quota_pool %q (%s has %q), so the quota counts twice: remove shared_quota_pool from both", first, p.Config.SharedQuotaPool, first, pool)})
+		}
+	}
+	return out
+}
+
+func hiddenWindows(id string, p config.Provider, windows []ledger.WindowRow) (Finding, bool) {
+	var listed, missing []string
+	for _, w := range p.Windows {
+		if w.Source != "" {
+			return Finding{}, false
+		}
+		listed = append(listed, w.Name)
+	}
+	known := config.PlanWindows(p.Account.Plan)
+	for _, w := range windows {
+		if w.ProviderID == id {
+			known = append(known, config.Window{Name: w.Name})
+		}
+	}
+	for _, w := range known {
+		if !slices.Contains(listed, w.Name) && !slices.Contains(missing, w.Name) {
+			missing = append(missing, w.Name)
+		}
+	}
+	if len(listed) == 0 || len(missing) == 0 {
+		return Finding{}, false
+	}
+	names := strings.Join(missing, ", ")
+	return Finding{Category: "account", Provider: id, Name: "windows", Detail: fmt.Sprintf("the %s account has %s but [[providers.%s.windows]] lists only %s, so the quota brake ignores %s: remove the windows list or add %s", p.Account.Plan, names, id, strings.Join(listed, ", "), names, names)}, true
 }
 
 func binaryFindings(cfg *config.Config, lookPath func(string) (string, error)) []Finding {
@@ -151,6 +215,8 @@ func binaryForHarness(harness string) string {
 		return "codex"
 	case config.HarnessGeminiCLI:
 		return "gemini"
+	case config.HarnessGrokBuild:
+		return "grok"
 	}
 	return harness
 }
@@ -168,6 +234,9 @@ func authFindings(cfg *config.Config, state map[string]ledger.ProviderRow, deps 
 		}
 		if p.Harness == config.HarnessClaudeCode || p.Harness == config.HarnessGLMClaude {
 			out = append(out, claudeTokenFinding(id, p, deps))
+		}
+		if p.Harness == config.HarnessGrokBuild {
+			out = append(out, grokAuthFinding(id, deps))
 		}
 		if p.Harness == config.HarnessGLMClaude && p.APIKeyEnv != "" {
 			out = append(out, envFinding(id, p.APIKeyEnv, deps.Getenv))
@@ -255,6 +324,198 @@ func envFinding(id, name string, getenv func(string) string) Finding {
 	return c
 }
 
+func grokAuthFinding(id string, deps Deps) Finding {
+	c := Finding{Category: "auth", Provider: id, Name: "grok login"}
+	home := ""
+	if deps.Getenv != nil {
+		home = deps.Getenv("HOME")
+	}
+	now := time.Now()
+	if deps.Now != nil {
+		now = deps.Now()
+	}
+	loggedIn, expiresAt, refreshable, err := readGrokAuth(home, deps.ReadFile)
+	valid := loggedIn && (expiresAt.IsZero() || now.Before(expiresAt))
+	expiringSoon := !expiresAt.IsZero() && now.After(expiresAt.Add(-time.Hour))
+	switch {
+	case err != nil:
+		c.Detail = err.Error()
+	case refreshable && (!valid || expiringSoon):
+		c.OK = true
+		c.Detail = "access expired or expiring; Grok refreshes it"
+	case !loggedIn:
+		c.Detail = "not logged in"
+	case !valid:
+		c.Detail = "expired"
+	case expiringSoon:
+		c.Detail = fmt.Sprintf("expires at %s", expiresAt.UTC().Format(time.RFC3339))
+	default:
+		c.OK = true
+		if expiresAt.IsZero() {
+			c.Detail = "logged in, no expiry recorded"
+		} else {
+			c.Detail = fmt.Sprintf("valid until %s", expiresAt.UTC().Format(time.RFC3339))
+		}
+	}
+	return c
+}
+
+func readGrokAuth(home string, readFile func(string) ([]byte, error)) (bool, time.Time, bool, error) {
+	if readFile == nil {
+		return false, time.Time{}, false, errors.New("read grok auth: no reader")
+	}
+	b, err := readFile(filepath.Join(home, ".grok", "auth.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, time.Time{}, false, nil
+	}
+	if err != nil {
+		return false, time.Time{}, false, err
+	}
+	type cred struct {
+		Key     string `json:"key"`
+		Refresh string `json:"refresh_token"`
+		Expires string `json:"expires_at"`
+	}
+	var doc map[string]cred
+	if json.Unmarshal(b, &doc) != nil || len(doc) == 0 {
+		var one cred
+		if json.Unmarshal(b, &one) != nil {
+			return false, time.Time{}, false, errors.New("parse grok auth")
+		}
+		doc = map[string]cred{"one": one}
+	}
+	var loggedIn, refreshable bool
+	var best time.Time
+	var any bool
+	for _, c := range doc {
+		if c.Key == "" && c.Refresh == "" {
+			continue
+		}
+		any = true
+		if c.Key != "" {
+			loggedIn = true
+		}
+		if c.Refresh != "" {
+			refreshable = true
+			loggedIn = true
+		}
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+			t, err := time.Parse(layout, c.Expires)
+			if err != nil {
+				continue
+			}
+			if best.IsZero() || t.After(best) {
+				best = t
+			}
+			break
+		}
+	}
+	if !any {
+		return false, time.Time{}, false, nil
+	}
+	return loggedIn, best, refreshable, nil
+}
+
+func modelFindings(cfg *config.Config, deps Deps) []Finding {
+	var out []Finding
+	for _, id := range cfg.ProviderIDs() {
+		p := cfg.Providers[id]
+		if !p.IsEnabled() || p.Harness != config.HarnessGrokBuild {
+			continue
+		}
+		out = append(out, grokModelFinding(id, p, deps))
+	}
+	return out
+}
+
+func grokModelFinding(id string, p config.Provider, deps Deps) Finding {
+	c := Finding{Category: "model", Provider: id, Name: "model", OK: true}
+	if p.Model == "" {
+		c.Detail = "CLI default"
+		return c
+	}
+	c.Detail = p.Model
+	if deps.ReadFile == nil {
+		return c
+	}
+	home := ""
+	if deps.Getenv != nil {
+		home = deps.Getenv("HOME")
+	}
+	b, err := deps.ReadFile(filepath.Join(home, ".grok", "models_cache.json"))
+	if err != nil {
+		return c
+	}
+	ids := grokModelIDs(b)
+	if len(ids) == 0 {
+		return c
+	}
+	if !slices.Contains(ids, p.Model) {
+		c.OK = false
+		c.Detail = fmt.Sprintf("%s is not in ~/.grok/models_cache.json", p.Model)
+	}
+	return c
+}
+
+func grokModelIDs(b []byte) []string {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(b, &top) != nil {
+		return nil
+	}
+	raw, ok := top["models"]
+	if !ok {
+		return nil
+	}
+	var asStrings []string
+	if json.Unmarshal(raw, &asStrings) == nil {
+		var out []string
+		for _, id := range asStrings {
+			if id != "" {
+				out = append(out, id)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	var list []struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Model   string `json:"model"`
+		ModelID string `json:"model_id"`
+	}
+	if json.Unmarshal(raw, &list) == nil {
+		var out []string
+		for _, m := range list {
+			if id := cmp.Or(m.ID, m.ModelID, m.Model, m.Name); id != "" {
+				out = append(out, id)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil || len(obj) == 0 {
+		return nil
+	}
+	var out []string
+	for k, v := range obj {
+		body := strings.TrimSpace(string(v))
+		if k == "" || body == "" || body == "null" {
+			continue
+		}
+		if strings.HasPrefix(body, "{") || strings.HasPrefix(body, "\"") {
+			out = append(out, k)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	slices.Sort(out)
+	return out
+}
+
 func sensorFindings(cfg *config.Config, sampled map[string]time.Time, now func() time.Time) []Finding {
 	var out []Finding
 	for _, id := range cfg.ProviderIDs() {
@@ -266,6 +527,9 @@ func sensorFindings(cfg *config.Config, sampled map[string]time.Time, now func()
 		at, ok := sampled[id]
 		c := Finding{Category: "sensor", Provider: id, Name: "freshness"}
 		switch {
+		case !ok && p.Sensor.Mode == "output_regex":
+			c.OK = true
+			c.Detail = "no percentage sample; limits come from output"
 		case !ok:
 			c.Detail = "no sample recorded"
 		case now().Sub(at) > 2*interval:

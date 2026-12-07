@@ -19,6 +19,7 @@ const (
 	FamilyAgy     Family = "agy"
 	FamilyCodex   Family = "codex"
 	FamilyGemini  Family = "gemini"
+	FamilyGrok    Family = "grok"
 	FamilyUnknown Family = ""
 
 	GeminiRPMCooldown = 65 * time.Second
@@ -38,6 +39,8 @@ func FamilyOf(p config.Provider) Family {
 		return FamilyCodex
 	case config.HarnessGeminiCLI:
 		return FamilyGemini
+	case config.HarnessGrokBuild:
+		return FamilyGrok
 	case config.HarnessOpenCode:
 		id := strings.ToLower(p.Model + " " + p.HarnessAgent)
 		switch {
@@ -98,6 +101,8 @@ func rules(f Family) []rule {
 		return codexRules
 	case FamilyGemini:
 		return geminiRules
+	case FamilyGrok:
+		return grokRules
 	}
 	return nil
 }
@@ -141,6 +146,12 @@ var (
 		{id: "gemini.quota_429", kind: Degraded, window: "daily_rpd", cooldown: GeminiRPMCooldown, reset: geminiReset,
 			escalate: &Escalation{Count: 2, Within: 10 * time.Minute, After: GeminiRPMCooldown},
 			re:       regexp.MustCompile(`RESOURCE_EXHAUSTED|(?i)RetryableQuotaError|exceeded your current quota|\b429\b|too many requests`)},
+	}
+	grokRules = []rule{
+		{id: "grok.auth", kind: AuthError, re: regexp.MustCompile(`(?i)not signed in|invalid api key|authentication failed|401.{0,20}unauthori[sz]ed|(error|status)\W{0,3}401(?:\D|$)`)},
+		{id: "grok.limit_weekly", kind: Exhausted, window: "weekly", re: regexp.MustCompile(`(?i)you hit your weekly limit|you hit your free usage limit|reached your free grok build usage limit|you.ve hit the credit limit|you.ve hit the rate limit for your plan|usage limit reached|usage balance exhausted|out of credits|free[-_]usage[-_]exhausted|you.ve hit your spending cap|you.ve hit your team.s api rate limit`)},
+		{id: "grok.overloaded", kind: Degraded, cooldown: 30 * time.Second, re: regexp.MustCompile(`(?i)temporarily overloaded|temporarily unavailable|overloaded_error|"error_kind":\s*"retry_deadline"`)},
+		{id: "grok.rate_429", kind: Degraded, cooldown: time.Minute, re: regexp.MustCompile(`(?i)\b429\b|too many requests|rate_limit_exceeded`)},
 	}
 )
 

@@ -1,0 +1,2 @@
+Not signed in. To authenticate without a browser, run:
+  grok login --device-code

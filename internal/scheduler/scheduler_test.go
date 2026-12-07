@@ -480,6 +480,34 @@ func TestSnapshotShowsOnlyConfiguredWindowsWhenTheConfigListsThem(t *testing.T) 
 	}
 }
 
+func TestSnapshotTagsWhereEachWindowCameFrom(t *testing.T) {
+	cfg := baseConfig()
+	sonnet := cfg.Providers["sonnet"]
+	sonnet.Harness, sonnet.Windows, sonnet.SharedQuotaPool = config.HarnessClaudeCode, nil, ""
+	cfg.Providers["sonnet"] = sonnet
+	cfg = cfg.WithAccounts(map[string]config.Account{"sonnet": {Plan: "max", OrgID: "org", AccountID: "acct"}})
+	kimi := cfg.Providers["kimi"]
+	kimi.Windows = []config.Window{{Name: "5h", Kind: "rolling", DurationHours: 5}}
+	cfg.Providers["kimi"] = kimi
+	wins := []ledger.WindowRow{
+		{ProviderID: "sonnet", Name: "weekly", Kind: "fixed_reset", UsedPct: f(94), SampledAt: now},
+		{ProviderID: "sonnet", Name: "monthly", Kind: "fixed_reset", UsedPct: f(3), SampledAt: now},
+		{ProviderID: "kimi", Name: "5h", Kind: "rolling", UsedPct: f(8), SampledAt: now},
+	}
+	got := map[string][]string{}
+	for _, p := range Snapshot(cfg, nil, wins) {
+		for _, w := range p.Windows {
+			got[p.ID] = append(got[p.ID], w.Name+"="+w.Source)
+		}
+	}
+	if s := strings.Join(got["sonnet"], " "); s != "5h=plan weekly=observed monthly=observed" {
+		t.Errorf("derived windows = %q, want the plan windows, the observed weekly and the extra observed window", s)
+	}
+	if s := strings.Join(got["kimi"], " "); s != "5h=config" {
+		t.Errorf("configured windows = %q, want 5h=config only", s)
+	}
+}
+
 func TestEstimateJobBurnWeighsTheNewestMeasurementsByDuration(t *testing.T) {
 	var older []ledger.JobBurnRow
 	for i, rate := range []float64{9, 1, 5, 3, 7} {

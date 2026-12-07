@@ -14,7 +14,7 @@ flowchart LR
     INT --> D[Dispatcher]
     SC -->|Decision + WhyTrace| L
     SC -->|DispatchPlan| D
-    D --> HA["Harness Adapters\n(claude, kimi, glm, agy, codex, gemini, opencode)"]
+    D --> HA["Harness Adapters\n(claude, kimi, glm, agy, codex, gemini, opencode, grok)"]
     HA --> TA["Terminal Adapters\n(process, tmux, orca)"]
     TA --> FW[Failover Watcher]
     FW -->|LimitHit / Exit| L
@@ -32,7 +32,7 @@ flowchart LR
 | **Forecast** (v0.2) | `internal/forecast` | Pure functions over recent `QuotaSample` events and active job counts. Computes exponentially weighted burn rate (`pct_per_hour`), `time_to_empty`, `time_to_reset`, and `perishable_waste_risk` (fraction of remaining window projected to expire unused before reset, capped by the room a longer window leaves beyond its pace). The burn rate uses only samples of the current reset window. |
 | **Scheduler** | `internal/scheduler` | Evaluates hard policy gates (inventory enabled, concurrency cap, deny list, min quality tier, pin, cooldown) and scores eligible providers with the active objective profile plus bounded learned adjustments ([preferences.md](preferences.md)). Always emits a structured `Decision` with a human-readable `WhyTrace`. |
 | **Dispatcher** | `internal/dispatch` | Prepares the job's git worktree, builds either the initial launch prompt or a failover resume prompt (pulling git status/diff, report file, and optional `ai-memory`/`qmd`/`graphify` context), selects the harness command line, and hands execution to a terminal adapter. |
-| **Harness Adapters** | `internal/dispatch` (`harness.go`) | Provider-specific translators (`claude-code`, `kimi-native`, `glm-claude`, `opencode`, `antigravity-agy`, `codex`, `gemini-cli`). Encapsulate CLI flags for headless vs. interactive mode, session ID extraction, native resume flags, environment variables, and limit-error regex patterns. |
+| **Harness Adapters** | `internal/dispatch` (`harness.go`) | Provider-specific translators (`claude-code`, `kimi-native`, `glm-claude`, `opencode`, `antigravity-agy`, `codex`, `gemini-cli`, `grok-build`). Encapsulate CLI flags for headless vs. interactive mode, session ID extraction, native resume flags, environment variables, and limit-error regex patterns. |
 | **Terminal Adapters** | `internal/dispatch` (`adapter.go`) | Execution surfaces (`process` via `os/exec` in its own session, `tmux` window in session `hiraishin`, `orca` via `orca-ide terminal create`). Each runs the same per-attempt `run.sh` wrapper, which records the process group, tees `output.log` and writes the exit code, so `Stop` (SIGINT, SIGTERM, SIGKILL on the group) and output tailing are uniform across adapters. |
 | **Failover Watcher** | `internal/watch` | Subscribes to terminal output streams and process exit codes for every running job. Matches harness-specific limit/auth/quota error patterns, records a `provider.limit_hit` event, marks the window `EXHAUSTED`, stops the stalled process cleanly (preserving uncommitted files), and triggers re-scheduling on the next allowed provider unless `never_switch_mid_task` is set. |
 | **Engine** | `internal/engine` | Glue used by the CLI and the watcher: opens config + ledger, syncs configured providers, emits maintenance events (cooldown recovery, window resets), turns scheduler decisions into ledger events and launches attempts. |
