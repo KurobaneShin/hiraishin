@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/tmp/probe","session_id":"01a251ff-426a-7442-9485-8224aacab96e","model":"grok-4.7","permissionMode":"default"}
+{"type":"result","subtype":"success","duration_ms":45163,"duration_api_ms":45163,"is_error":false,"session_id":"01a251ff-426a-7442-9485-8224aacab96e","usage":{"inputTokens":44799,"outputTokens":2943,"cacheReadTokens":160640,"cacheWriteTokens":0,"reasoningTokens":2711}}
