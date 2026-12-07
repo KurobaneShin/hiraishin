@@ -12,7 +12,6 @@ Official CLI binary: `grok` (also installed as `agent`). Checked against `grok` 
 grok -p "$prompt" \
   --output-format stream-json \
   --always-approve \
-  --deny 'mcp__*' \
   [--model <model>] \
   [--reasoning-effort <level>]
 ```
@@ -23,7 +22,7 @@ The dispatch script `cd`s to the worktree and passes the prompt as `$prompt`. `-
 
 `stream-json` init reports `"permissionMode":"default"` even when `--always-approve` or `--permission-mode bypassPermissions` is set. That is what the user guide says for this output format, and four live runs confirmed it. The flag that skips prompts is `--always-approve`, not the init field.
 
-`--deny 'mcp__*'` is the documented rule that matches every MCP tool. Deny wins over always-approve. `--tools` does not remove MCP: the user guide says MCP meta-tools stay available unless denied. Live runs with `--always-approve` and with `--permission-mode bypassPermissions` both completed a `use_tool` call. The harness does not edit `~/.grok/config.toml`.
+MCP tools stay enabled. The owner's jobs rely on the ai-memory MCP server (handoffs, recall) and its lifecycle hooks, so the harness passes no `--deny` rule. `--always-approve` approves MCP calls like any other tool. The harness does not edit `~/.grok/config.toml`.
 
 The harness does not pass `--max-turns`, `--no-memory`, `--disable-web-search`, or `--no-subagents`. A live run that did pass `--max-turns 4` exited 1 with stderr `Error: max turns reached` and no `result` event. That line is not a quota signal.
 
@@ -33,7 +32,6 @@ The harness does not pass `--max-turns`, `--no-memory`, `--disable-web-search`, 
 grok -p "$prompt" \
   --output-format stream-json \
   --always-approve \
-  --deny 'mcp__*' \
   --resume <session_id>
 ```
 
@@ -56,7 +54,6 @@ Not used by `hiraishin`.
 | `-p` / `--prompt`, `--prompt-file` | Headless prompt | Yes (`-p` and the script's `$prompt`) | `grok --help`, `14-headless-mode.md` | verified 1.0.104 |
 | `--output-format stream-json` | Newline-delimited events (`system/init`, `assistant`, `result`) | Yes | `14-headless-mode.md`, live runs | verified 1.0.104 |
 | `--always-approve` | Run tools without an approval prompt | Yes | `14-headless-mode.md`, `22-permissions-and-safety.md` | verified 1.0.104 |
-| `--deny mcp__*` | Reject every MCP tool call | Yes | `22-permissions-and-safety.md` (`mcp__*` is every MCP tool; deny wins over always-approve) | verified in the 1.0.104 user guide; not re-probed live |
 | `--resume` / `-r <session id>` | Resume that session | Yes, on failover to the same provider | `14-headless-mode.md`, live resume | verified 1.0.104 |
 | `--model` / `-m` | Model id | Yes, when `model` is set | `grok --help`, live `grok-4.7` and `grok-4.7-build-fast` | verified 1.0.104 |
 | `--reasoning-effort` / `--effort` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | Yes, when `effort` is set. The harness does not validate the level | `14-headless-mode.md`, `grok --help` | verified 1.0.104 |
@@ -126,6 +123,6 @@ No verbatim ToS quote. The official docs fetch did not return a page (`docs.x.ai
 2. **No percentage.** Failover happens when the CLI prints a limit line. `doctor` will not warn that the weekly pool is nearly full.
 3. **`stream-json` permission field.** Init `permissionMode` stays `default` under always-approve. Do not branch on that field.
 4. **Exit 0 on a refused tool.** Only the always-approve flag closes that hole. The refusal text is intentionally not a limit signal.
-5. **MCP deny is from the user guide, not a second live probe.** `--deny mcp__*` is the documented every-MCP-tool rule and deny wins over always-approve. It was not re-run against the owner's MCP servers. `search_tool` can still list the catalog. Built-in tools, including the shell, stay available: that is the coding harness.
+5. **MCP stays on.** Jobs need the ai-memory MCP server and hooks; `--always-approve` runs MCP calls without a prompt.
 6. **Overload versus weekly.** An overload line that also contains HTTP 429 is a 30s cooldown, not a weekly bench. A real weekly sentence does not depend on the status code.
 7. **Plan tier.** This document does not claim Plus, Premium, Super, or Ultra for the logged-in account.
