@@ -76,6 +76,8 @@ type Provider struct {
 	ConfigDir       string   `toml:"config_dir,omitempty"`
 	Windows         []Window `toml:"windows,omitempty"`
 	Sensor          Sensor   `toml:"sensor,omitempty"`
+	Account         *Account `toml:"-"`
+	PoolFromAccount bool     `toml:"-"`
 }
 
 type Window struct {
@@ -84,6 +86,7 @@ type Window struct {
 	DurationHours  float64 `toml:"duration_hours,omitempty"`
 	FixedResetCron string  `toml:"fixed_reset_cron,omitempty"`
 	FixedResetTZ   string  `toml:"fixed_reset_tz,omitempty"`
+	Source         string  `toml:"-"`
 }
 
 type Sensor struct {

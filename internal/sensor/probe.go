@@ -164,7 +164,7 @@ func ParseZAIQuota(body []byte) ([]Sample, error) {
 	return out, nil
 }
 
-func ParseClaudeUsage(body []byte) ([]Sample, error) {
+func ParseClaudeUsage(body []byte, expect5h bool) ([]Sample, error) {
 	type window struct {
 		Utilization *float64 `json:"utilization"`
 		ResetsAt    string   `json:"resets_at"`
@@ -183,7 +183,7 @@ func ParseClaudeUsage(body []byte) ([]Sample, error) {
 	if doc.FiveHour == nil && doc.SevenDay == nil {
 		return nil, errors.New("parse claude usage: no five_hour or seven_day window")
 	}
-	hasSessionLimit := doc.FiveHour != nil || doc.Limits == nil || slices.ContainsFunc(*doc.Limits, func(l limit) bool { return l.Kind == "session" })
+	hasSessionLimit := expect5h || doc.FiveHour != nil || doc.Limits == nil || slices.ContainsFunc(*doc.Limits, func(l limit) bool { return l.Kind == "session" })
 	var out []Sample
 	for _, w := range []struct {
 		name, kind string
@@ -413,7 +413,8 @@ func (p *Probe) endpoint(ctx context.Context, f Family, prov config.Provider) ([
 		return p.agyUsage(ctx)
 	case f == FamilyClaude && prov.Harness == config.HarnessClaudeCode:
 		key, err = ClaudeAccessToken(ClaudeDir(prov, p.Home), p.Now())
-		extra, parse = [][2]string{{"anthropic-beta", claudeUsageBeta}}, ParseClaudeUsage
+		expect5h := slices.ContainsFunc(prov.Windows, func(w config.Window) bool { return w.Name == "5h" })
+		extra, parse = [][2]string{{"anthropic-beta", claudeUsageBeta}}, func(b []byte) ([]Sample, error) { return ParseClaudeUsage(b, expect5h) }
 	case f == FamilyKimi:
 		key, err = p.apiKey(prov)
 		parse = ParseKimiUsages
