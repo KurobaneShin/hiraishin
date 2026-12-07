@@ -134,12 +134,27 @@ func (e *Engine) maintenanceEvents(ctx context.Context, tx *ledger.Tx) ([]ledger
 		}
 	}
 	for _, w := range wins {
-		if w.UsedPct == nil || *w.UsedPct < 100 || w.ResetsAt.IsZero() || w.ResetsAt.After(now) {
+		if w.ResetsAt.IsZero() || w.ResetsAt.After(now) {
 			continue
 		}
-		evs = append(evs, ledger.Event{ProviderID: w.ProviderID, Source: ledger.SourceScheduler, Payload: ledger.WindowReset{WindowName: w.Name, PreviousState: state[w.ProviderID]}})
+		next := nextReset(e.Cfg.Providers[w.ProviderID], w, now)
+		evs = append(evs, ledger.Event{ProviderID: w.ProviderID, Source: ledger.SourceScheduler, Payload: ledger.WindowReset{WindowName: w.Name, PreviousState: state[w.ProviderID], ResetsAtNext: next}})
 	}
 	return evs, nil
+}
+
+func nextReset(p config.Provider, w ledger.WindowRow, now time.Time) time.Time {
+	if w.Kind != "fixed_reset" {
+		return time.Time{}
+	}
+	for _, cw := range p.Windows {
+		if cw.Name != w.Name || cw.DurationHours <= 0 {
+			continue
+		}
+		step := time.Duration(cw.DurationHours * float64(time.Hour))
+		return w.ResetsAt.Add(step * (now.Sub(w.ResetsAt)/step + 1))
+	}
+	return time.Time{}
 }
 
 func (e *Engine) Snapshot(ctx context.Context, tx *ledger.Tx) ([]scheduler.Provider, error) {
