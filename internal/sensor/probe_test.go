@@ -292,6 +292,38 @@ func TestProbeAgyRunsUsageCommand(t *testing.T) {
 	}
 }
 
+func TestParseGrokUsage(t *testing.T) {
+	brt := time.FixedZone("BRT", -3*3600)
+	s, err := ParseGrokUsage(fixture(t, "grok/usage_panel.txt"), time.Date(2026, 12, 7, 19, 6, 0, 0, brt))
+	if err != nil || len(s) != 1 || s[0].Kind != "fixed_reset" || s[0].Tier != "cli" {
+		t.Fatalf("grok = %+v, %v", s, err)
+	}
+	assertSample(t, s[0], "weekly", 64, time.Date(2026, 12, 14, 15, 45, 0, 0, time.UTC))
+	late, err := ParseGrokUsage([]byte("Weekly limit (SuperGrok)\n██ 3%\nResets: January 2, 08:00\n"), time.Date(2026, 12, 30, 10, 0, 0, 0, brt))
+	if err != nil || late[0].ResetsAt.Year() != 2027 {
+		t.Errorf("reset across new year = %+v, %v", late, err)
+	}
+	if _, err := ParseGrokUsage([]byte("Session usage is unavailable until the session starts\n"), time.Now()); err == nil {
+		t.Error("want error when the panel has no weekly limit")
+	}
+}
+
+func TestProbeGrokScrapesUsagePanel(t *testing.T) {
+	var got []string
+	p := &Probe{Now: time.Now, Home: t.TempDir(), Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		got = append([]string{name}, args...)
+		return fixture(t, "grok/usage_panel.txt"), nil
+	}}
+	prov := config.Provider{Harness: config.HarnessGrokBuild, Sensor: config.Sensor{Mode: "auto"}}
+	s, err := p.Sample(context.Background(), prov)
+	if err != nil || len(s) != 1 || s[0].Window != "weekly" {
+		t.Fatalf("samples = %+v, %v", s, err)
+	}
+	if len(got) != 3 || got[0] != "bash" || got[1] != "-c" || !strings.Contains(got[2], "/usage") {
+		t.Errorf("command = %q", got)
+	}
+}
+
 func TestProbeNeverSendsAnotherProvidersOpenCodeKey(t *testing.T) {
 	hits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

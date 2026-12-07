@@ -37,4 +37,4 @@ Source: printable strings in `grok` 1.0.104 (`~/.grok/bin/grok`), checked 2026-1
 | `max_turns.txt` | `Error: max turns reached` | no signal |
 | `stream_normal.jsonl` | live init + success result | no signal |
 
-No live `grok usage --json` body exists on this machine. Do not add a parser fixture until one does.
+`grok usage` in 1.0.106 still prints "can't show your plan's usage here yet", so the probe opens `grok` in a hidden tmux session, sends `/usage` and reads the panel. `usage_panel.txt` is that panel from a live SuperGrok account on 2026-12-07 (19:06 BRT), cut to the usage box. The reset time is local wall-clock time without a year.

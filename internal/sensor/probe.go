@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,13 +35,14 @@ var ErrRateLimited = errors.New("usage endpoint rate limited")
 var errNoEndpoint = errors.New("no usage endpoint for this provider")
 
 const (
-	KimiUsagesURL   = "https://api.kimi.com/coding/v1/usages"
-	ZAIQuotaURL     = "https://api.z.ai/api/monitor/usage/quota/limit"
-	ZhipuQuotaURL   = "https://open.bigmodel.cn/api/monitor/usage/quota/limit"
-	ClaudeUsageURL  = "https://api.anthropic.com/api/oauth/usage"
-	claudeUsageBeta = "oauth-2025-04-20"
-	agyUsageTimeout = 30 * time.Second
-	maxEndpointBody = 1 << 20
+	KimiUsagesURL    = "https://api.kimi.com/coding/v1/usages"
+	ZAIQuotaURL      = "https://api.z.ai/api/monitor/usage/quota/limit"
+	ZhipuQuotaURL    = "https://open.bigmodel.cn/api/monitor/usage/quota/limit"
+	ClaudeUsageURL   = "https://api.anthropic.com/api/oauth/usage"
+	claudeUsageBeta  = "oauth-2025-04-20"
+	agyUsageTimeout  = 30 * time.Second
+	grokUsageTimeout = 60 * time.Second
+	maxEndpointBody  = 1 << 20
 )
 
 func fetchJSON(ctx context.Context, client *http.Client, url, key string, extra ...[2]string) ([]byte, error) {
@@ -411,6 +414,8 @@ func (p *Probe) endpoint(ctx context.Context, f Family, prov config.Provider) ([
 	switch {
 	case f == FamilyAgy && prov.Harness == config.HarnessAgy:
 		return p.agyUsage(ctx)
+	case f == FamilyGrok && prov.Harness == config.HarnessGrokBuild:
+		return p.grokUsage(ctx)
 	case f == FamilyClaude && prov.Harness == config.HarnessClaudeCode:
 		key, err = ClaudeAccessToken(ClaudeDir(prov, p.Home), p.Now())
 		expect5h := slices.ContainsFunc(prov.Windows, func(w config.Window) bool { return w.Name == "5h" })
@@ -447,6 +452,55 @@ func (p *Probe) agyUsage(ctx context.Context) ([]Sample, error) {
 		return nil, fmt.Errorf("agy /usage: %w", err)
 	}
 	return ParseAgyUsage(out)
+}
+
+const grokUsagePanelScript = `s=hiraishin-grok-usage-$$
+trap 'tmux kill-session -t "$s" 2>/dev/null' EXIT
+tmux new-session -d -s "$s" -x 200 -y 60 -c "$HOME" grok || exit 1
+for _ in $(seq 40); do tmux capture-pane -p -t "$s" | grep -q '│ ❯' && break; sleep 0.5; done
+tmux send-keys -t "$s" -l /usage
+sleep 1.5
+tmux send-keys -t "$s" Enter
+for _ in $(seq 40); do out=$(tmux capture-pane -p -S -200 -t "$s"); case $out in *Resets:*) printf '%s\n' "$out"; exit 0;; esac; sleep 0.5; done
+exit 1`
+
+func (p *Probe) grokUsage(ctx context.Context) ([]Sample, error) {
+	if p.Run == nil {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, grokUsageTimeout)
+	defer cancel()
+	out, err := p.Run(ctx, "bash", "-c", grokUsagePanelScript)
+	if err != nil {
+		return nil, fmt.Errorf("grok /usage panel: %w", err)
+	}
+	return ParseGrokUsage(out, p.Now())
+}
+
+var (
+	grokWeeklyPct   = regexp.MustCompile(`(?s)Weekly limit.*?(\d+(?:\.\d+)?)%`)
+	grokWeeklyReset = regexp.MustCompile(`Resets:\s+([A-Z][a-z]+ \d{1,2}, \d{1,2}:\d{2})`)
+)
+
+func ParseGrokUsage(out []byte, now time.Time) ([]Sample, error) {
+	text := string(out)
+	m := grokWeeklyPct.FindStringSubmatch(text)
+	r := grokWeeklyReset.FindStringSubmatch(text)
+	if m == nil || r == nil {
+		return nil, errors.New("parse grok usage: no weekly limit in the /usage panel")
+	}
+	used, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return nil, fmt.Errorf("parse grok usage: %w", err)
+	}
+	at, err := time.ParseInLocation("January 2, 15:04 2006", r[1]+" "+strconv.Itoa(now.Year()), now.Location())
+	if err != nil {
+		return nil, fmt.Errorf("parse grok usage reset: %w", err)
+	}
+	if at.Before(now.AddDate(0, 0, -1)) {
+		at = at.AddDate(1, 0, 0)
+	}
+	return []Sample{{Window: "weekly", Kind: "fixed_reset", UsedPct: pct(used), ResetsAt: at.UTC(), Confidence: ledger.ConfidenceExact, Tier: "cli"}}, nil
 }
 
 func (p *Probe) apiKey(prov config.Provider) (string, error) {
