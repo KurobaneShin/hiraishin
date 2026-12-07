@@ -102,7 +102,7 @@ enabled = true
 
 # Harness adapter:
 # "claude-code" | "kimi-native" | "glm-claude" | "opencode" |
-# "antigravity-agy" | "codex" | "gemini-cli"
+# "antigravity-agy" | "codex" | "gemini-cli" | "grok-build"
 harness = "claude-code"
 
 # Model or agent name passed to the harness (harness-specific).

@@ -76,7 +76,7 @@ Paths: `HIRAISHIN_CONFIG` (default `$XDG_CONFIG_HOME/hiraishin/preferences.toml`
 Start with the [design plan index](docs/plan.md) or jump straight into a spec:
 
 - **Core design:** [Architecture](docs/architecture.md) · [User Preferences & Scoring](docs/preferences.md) · [Roadmap](docs/roadmap.md)
-- **Providers & harnesses:** [Providers Index](docs/providers/README.md) (`claude-code`, `kimi`, `glm`, `antigravity-agy`, `codex`, `gemini-cli`)
+- **Providers & harnesses:** [Providers Index](docs/providers/README.md) (`claude-code`, `kimi`, `glm`, `antigravity-agy`, `codex`, `gemini-cli`, `grok-build`)
 - **Stack integrations:** [Integrations (`ai-memory`, `qmd`, `graphify`)](docs/integrations.md)
 - **Context & decisions:** [Prior Art Survey](docs/prior-art.md) · [Architecture Decision Records](docs/adr/README.md) · [Naming Shortlist](docs/naming.md)
 - **Writing:** [Blog Series Outlines](docs/blog/README.md)
