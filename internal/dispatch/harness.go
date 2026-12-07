@@ -83,7 +83,7 @@ func Build(p config.Provider, worktree, resumeSession string) (Command, error) {
 		opt("--resume", resumeSession)
 		opt("--model", p.Model)
 	case config.HarnessGrokBuild:
-		c.Argv = []string{"grok", "-p", promptArg, "--output-format", "stream-json", "--always-approve", "--deny", "mcp__*"}
+		c.Argv = []string{"grok", "-p", promptArg, "--output-format", "stream-json", "--always-approve"}
 		opt("--resume", resumeSession)
 		opt("--model", p.Model)
 		opt("--reasoning-effort", p.Effort)
