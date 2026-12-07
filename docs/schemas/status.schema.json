@@ -102,6 +102,18 @@
           "last_error": {
             "type": "string"
           },
+          "account": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["plan", "email", "org", "pool_source"],
+            "properties": {
+              "plan": {"type": "string"},
+              "tier": {"type": "string"},
+              "email": {"type": "string"},
+              "org": {"type": "string"},
+              "pool_source": {"enum": ["account", "config"]}
+            }
+          },
           "windows": {
             "type": "array",
             "items": {
@@ -139,6 +151,9 @@
                 },
                 "confidence": {
                   "type": "string"
+                },
+                "source": {
+                  "enum": ["observed", "plan", "config"]
                 },
                 "burn_ready_in_seconds": {
                   "type": "integer",

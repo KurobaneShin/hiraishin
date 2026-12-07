@@ -17,6 +17,7 @@ import (
 	"github.com/KurobaneShin/hiraishin/internal/config"
 	"github.com/KurobaneShin/hiraishin/internal/dispatch"
 	"github.com/KurobaneShin/hiraishin/internal/ledger"
+	"github.com/KurobaneShin/hiraishin/internal/scheduler"
 )
 
 type Deps struct {
@@ -100,6 +101,7 @@ func Check(ctx context.Context, cfg *config.Config, r *ledger.Tx, deps Deps) (Re
 	checks := []Finding{}
 	checks = append(checks, binaryFindings(cfg, deps.LookPath)...)
 	checks = append(checks, authFindings(cfg, state, deps)...)
+	checks = append(checks, accountFindings(cfg, rows, windows)...)
 	checks = append(checks, sensorFindings(cfg, sampled, deps.Now)...)
 	if deps.WatchRunning != nil {
 		checks = append(checks, watchFinding(deps.WatchRunning()))
@@ -114,6 +116,37 @@ func Check(ctx context.Context, cfg *config.Config, r *ledger.Tx, deps Deps) (Re
 		}
 	}
 	return Report{Healthy: healthy, Findings: checks}, nil
+}
+
+func accountFindings(cfg *config.Config, rows []ledger.ProviderRow, windows []ledger.WindowRow) []Finding {
+	var out []Finding
+	firstOnAccount := map[[2]string]string{}
+	for _, p := range scheduler.Snapshot(cfg, rows, windows) {
+		a := p.Config.Account
+		if a == nil || !p.Config.IsEnabled() {
+			continue
+		}
+		poolFrom := config.WindowFromConfig
+		if p.Config.PoolFromAccount {
+			poolFrom = "account"
+		}
+		var ws []string
+		for _, w := range p.Windows {
+			ws = append(ws, w.Name+" "+w.Source)
+		}
+		detail := fmt.Sprintf("%s · org %s · tier %s · pool %s (from %s) · windows %s", a.MaskedEmail(), a.ShortOrg(), cmp.Or(a.Tier, "unknown"), p.Config.SharedQuotaPool, poolFrom, cmp.Or(strings.Join(ws, ", "), "none"))
+		out = append(out, Finding{Category: "account", Provider: p.ID, Name: cmp.Or(a.Plan, "unknown plan"), OK: true, Detail: detail})
+		key := [2]string{a.OrgID, a.AccountID}
+		first, seen := firstOnAccount[key]
+		if !seen {
+			firstOnAccount[key] = p.ID
+			continue
+		}
+		if pool := cfg.Providers[first].SharedQuotaPool; pool != p.Config.SharedQuotaPool {
+			out = append(out, Finding{Category: "account", Provider: p.ID, Name: "shared pool", Detail: fmt.Sprintf("same Claude account as %s but shared_quota_pool %q (%s has %q), so the quota counts twice: remove shared_quota_pool from both", first, p.Config.SharedQuotaPool, first, pool)})
+		}
+	}
+	return out
 }
 
 func binaryFindings(cfg *config.Config, lookPath func(string) (string, error)) []Finding {

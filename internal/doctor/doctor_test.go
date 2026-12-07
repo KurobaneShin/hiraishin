@@ -396,3 +396,31 @@ func TestDoctorProbesTheAIMemoryServerTheEngineUses(t *testing.T) {
 		t.Fatalf("probed %q, want the engine default %q", probed, config.DefaultAIMemoryURL)
 	}
 }
+
+func TestDoctorShowsTheClaudeAccountAndWhereEachWindowCameFrom(t *testing.T) {
+	cfg := testConfig(t)
+	twin := cfg.Providers["claude-opus"]
+	twin.SharedQuotaPool = "mine"
+	cfg.Providers["claude-twin"] = twin
+	team := config.Account{Plan: "team", Tier: "default_claude_max_5x", OrgID: "33333333-cccc-4ccc-8ccc-000000000001", AccountID: "acct-1", Email: "dev@example.com"}
+	cfg = cfg.WithAccounts(map[string]config.Account{"claude-opus": team, "claude-twin": team})
+	l, now := openLedger(t)
+	mustAppend(t, l, ledger.Event{ProviderID: "claude-opus", Source: ledger.SourceConfig, Payload: ledger.ProviderConfigured{Harness: config.HarnessClaudeCode}})
+	mustAppend(t, l, ledger.Event{ProviderID: "claude-opus", Source: ledger.SourceSensor, Payload: ledger.QuotaSampled{WindowName: "weekly", WindowKind: "fixed_reset", UsedPct: ptrF(48), Confidence: ledger.ConfidenceExact}})
+	report, err := doctor.Check(context.Background(), cfg, l.Reader(), doctor.Deps{Now: now, LookPath: func(string) (string, error) { return "", nil }, ReadFile: func(string) ([]byte, error) { return nil, os.ErrNotExist }, Getenv: func(string) string { return "" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := render(report)
+	for _, want := range []string{
+		"[ok] account:claude-opus/team - d***@example.com · org 33333333 · tier default_claude_max_5x · pool claude-33333333-acct-1 (from account) · windows 5h plan, weekly observed",
+		"[FAIL] account:claude-twin/shared pool - same Claude account as claude-opus but shared_quota_pool \"mine\"",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "dev@example.com") {
+		t.Error("doctor printed the full email")
+	}
+}
