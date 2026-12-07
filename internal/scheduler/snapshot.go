@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"cmp"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -169,20 +170,25 @@ func newer(a, b ledger.WindowRow) bool { return a.SampledAt.After(b.SampledAt) }
 func mergeWindows(configured []config.Window, seen map[string]ledger.WindowRow) []Window {
 	out := make([]Window, 0, len(configured)+len(seen))
 	used := map[string]bool{}
+	explicit := false
 	for _, cw := range configured {
-		w := Window{Name: cw.Name, Kind: cw.Kind, DurationHours: cw.DurationHours, Confidence: ""}
+		w := Window{Name: cw.Name, Kind: cw.Kind, DurationHours: cw.DurationHours, Source: cmp.Or(cw.Source, config.WindowFromConfig)}
+		explicit = explicit || w.Source == config.WindowFromConfig
 		if o, ok := seen[cw.Name]; ok {
 			w.UsedPct, w.ResetsAt, w.Confidence = o.UsedPct, o.ResetsAt, o.Confidence
+			if w.Source == config.WindowFromPlan {
+				w.Source = config.WindowObserved
+			}
 		}
 		used[cw.Name] = true
 		out = append(out, w)
 	}
-	if len(configured) > 0 {
+	if explicit {
 		return out
 	}
-	for name, o := range seen {
-		if !used[name] {
-			out = append(out, Window{Name: name, Kind: o.Kind, UsedPct: o.UsedPct, ResetsAt: o.ResetsAt, Confidence: o.Confidence})
+	for _, name := range slices.Sorted(maps.Keys(seen)) {
+		if o := seen[name]; !used[name] {
+			out = append(out, Window{Name: name, Kind: o.Kind, UsedPct: o.UsedPct, ResetsAt: o.ResetsAt, Confidence: o.Confidence, Source: config.WindowObserved})
 		}
 	}
 	return out

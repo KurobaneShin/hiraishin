@@ -142,8 +142,16 @@ api_key_env = ""
 # claude-code / glm-claude only: the Claude Code config dir of this account
 # (exported as CLAUDE_CONFIG_DIR; absolute or ~/). Empty means the default
 # ~/.claude, and an inherited CLAUDE_CONFIG_DIR is unset. Give each account
-# its own provider and config_dir to fail over between accounts; two providers
-# on the same config_dir must share a shared_quota_pool.
+# its own provider and config_dir to fail over between accounts.
+# The logged-in account sets the quota pool and windows on its own: hiraishin
+# reads subscriptionType, organizationUuid and accountUuid from
+# <config_dir>/.credentials.json (never the tokens). Without shared_quota_pool,
+# the pool is claude-<org>-<account>, so two providers on the same account share
+# one pool. Without [[windows]], the plan table gives them: pro, max and team get
+# "5h" (rolling, 5 h) and "weekly" (fixed_reset, 168 h); other plans show only the
+# windows the usage endpoint reports. A value typed here overrides the derived one.
+# `hiraishin status` and `hiraishin doctor` show the plan, the masked account and
+# where each window came from (observed, plan or config).
 # `hiraishin init --claude-config-dir '<path or glob>'` adds one provider per
 # account; dirs whose .claude.json names an account already found are skipped.
 # The local-log sensor skips a config_dir whose projects/ is a symlink, since

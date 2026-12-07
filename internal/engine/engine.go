@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"time"
 
@@ -15,11 +16,14 @@ import (
 )
 
 type Engine struct {
-	Cfg    *config.Config
-	Ledger *ledger.Ledger
-	Paths  config.Paths
-	Now    func() time.Time
-	cfgMod time.Time
+	Cfg          *config.Config
+	Ledger       *ledger.Ledger
+	Paths        config.Paths
+	Now          func() time.Time
+	cfgMod       time.Time
+	base         *config.Config
+	readAccounts func(*config.Config) map[string]config.Account
+	accounts     map[string]config.Account
 }
 
 func Open(ctx context.Context, paths config.Paths, now func() time.Time) (*Engine, error) {
@@ -31,7 +35,7 @@ func Open(ctx context.Context, paths config.Paths, now func() time.Time) (*Engin
 	if err != nil {
 		return nil, err
 	}
-	e := &Engine{Cfg: cfg, Ledger: l, Paths: paths, Now: now}
+	e := &Engine{Cfg: cfg, base: cfg, Ledger: l, Paths: paths, Now: now}
 	if st, err := os.Stat(paths.Config); err == nil {
 		e.cfgMod = st.ModTime()
 	}
@@ -57,13 +61,30 @@ func (e *Engine) Reload(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	old := e.Cfg
-	e.Cfg = cfg
+	old, oldBase := e.Cfg, e.base
+	e.base, e.Cfg = cfg, cfg.WithAccounts(e.accounts)
 	if err := e.sync(ctx); err != nil {
-		e.Cfg = old
+		e.Cfg, e.base = old, oldBase
 		return false, err
 	}
 	return true, nil
+}
+
+func (e *Engine) UseAccounts(read func(*config.Config) map[string]config.Account) {
+	e.readAccounts = read
+	e.RefreshAccounts()
+}
+
+func (e *Engine) RefreshAccounts() bool {
+	if e.readAccounts == nil {
+		return false
+	}
+	got := e.readAccounts(e.base)
+	if maps.Equal(got, e.accounts) {
+		return false
+	}
+	e.accounts, e.Cfg = got, e.base.WithAccounts(got)
+	return true
 }
 
 func (e *Engine) sync(ctx context.Context) error {
