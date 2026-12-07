@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -136,6 +137,9 @@ func accountFindings(cfg *config.Config, rows []ledger.ProviderRow, windows []le
 		}
 		detail := fmt.Sprintf("%s · org %s · tier %s · pool %s (from %s) · windows %s", a.MaskedEmail(), a.ShortOrg(), cmp.Or(a.Tier, "unknown"), p.Config.SharedQuotaPool, poolFrom, cmp.Or(strings.Join(ws, ", "), "none"))
 		out = append(out, Finding{Category: "account", Provider: p.ID, Name: cmp.Or(a.Plan, "unknown plan"), OK: true, Detail: detail})
+		if f, ok := hiddenWindows(p.ID, p.Config, windows); ok {
+			out = append(out, f)
+		}
 		key := [2]string{a.OrgID, a.AccountID}
 		first, seen := firstOnAccount[key]
 		if !seen {
@@ -147,6 +151,32 @@ func accountFindings(cfg *config.Config, rows []ledger.ProviderRow, windows []le
 		}
 	}
 	return out
+}
+
+func hiddenWindows(id string, p config.Provider, windows []ledger.WindowRow) (Finding, bool) {
+	var listed, missing []string
+	for _, w := range p.Windows {
+		if w.Source != "" {
+			return Finding{}, false
+		}
+		listed = append(listed, w.Name)
+	}
+	known := config.PlanWindows(p.Account.Plan)
+	for _, w := range windows {
+		if w.ProviderID == id {
+			known = append(known, config.Window{Name: w.Name})
+		}
+	}
+	for _, w := range known {
+		if !slices.Contains(listed, w.Name) && !slices.Contains(missing, w.Name) {
+			missing = append(missing, w.Name)
+		}
+	}
+	if len(listed) == 0 || len(missing) == 0 {
+		return Finding{}, false
+	}
+	names := strings.Join(missing, ", ")
+	return Finding{Category: "account", Provider: id, Name: "windows", Detail: fmt.Sprintf("the %s account has %s but [[providers.%s.windows]] lists only %s, so the quota brake ignores %s: remove the windows list or add %s", p.Account.Plan, names, id, strings.Join(listed, ", "), names, names)}, true
 }
 
 func binaryFindings(cfg *config.Config, lookPath func(string) (string, error)) []Finding {

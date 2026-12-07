@@ -424,3 +424,20 @@ func TestDoctorShowsTheClaudeAccountAndWhereEachWindowCameFrom(t *testing.T) {
 		t.Error("doctor printed the full email")
 	}
 }
+
+func TestDoctorFailsWhenTheConfigHidesAWindowTheAccountHas(t *testing.T) {
+	cfg := testConfig(t)
+	p := cfg.Providers["claude-opus"]
+	p.Windows = []config.Window{{Name: "weekly", Kind: "fixed_reset", DurationHours: 168}}
+	cfg.Providers["claude-opus"] = p
+	cfg = cfg.WithAccounts(map[string]config.Account{"claude-opus": {Plan: "team", OrgID: "org", AccountID: "acct"}})
+	l, now := openLedger(t)
+	report, err := doctor.Check(context.Background(), cfg, l.Reader(), doctor.Deps{Now: now, LookPath: func(string) (string, error) { return "", nil }, ReadFile: func(string) ([]byte, error) { return nil, os.ErrNotExist }, Getenv: func(string) string { return "" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[FAIL] account:claude-opus/windows - the team account has 5h but [[providers.claude-opus.windows]] lists only weekly, so the quota brake ignores 5h: remove the windows list or add 5h"
+	if out := render(report); !strings.Contains(out, want) {
+		t.Errorf("doctor output lacks %q:\n%s", want, out)
+	}
+}
