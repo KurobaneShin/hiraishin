@@ -139,10 +139,11 @@ const (
 	HarnessAgy        = "antigravity-agy"
 	HarnessCodex      = "codex"
 	HarnessGeminiCLI  = "gemini-cli"
+	HarnessGrokBuild  = "grok-build"
 )
 
 var (
-	harnesses   = []string{HarnessClaudeCode, HarnessKimiNative, HarnessGLMClaude, HarnessOpenCode, HarnessAgy, HarnessCodex, HarnessGeminiCLI}
+	harnesses   = []string{HarnessClaudeCode, HarnessKimiNative, HarnessGLMClaude, HarnessOpenCode, HarnessAgy, HarnessCodex, HarnessGeminiCLI, HarnessGrokBuild}
 	adapters    = []string{"process", "tmux", "orca"}
 	costClasses = []string{"subscription", "free", "metered"}
 	windowKinds = []string{"rolling", "fixed_reset", "credit_pool", "metered"}

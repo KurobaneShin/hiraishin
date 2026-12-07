@@ -51,9 +51,13 @@ func TestBuild(t *testing.T) {
 			want: []string{"gemini", "-p", promptArg, "--output-format", "stream-json", "--yolo", "--model", "gemini-2.5-pro"}},
 		{name: "gemini resume", p: config.Provider{Harness: config.HarnessGeminiCLI}, resume: "a1b2c3d4-5678-90ab-cdef-1234567890ab",
 			want: []string{"gemini", "-p", promptArg, "--output-format", "stream-json", "--yolo", "--resume", "a1b2c3d4-5678-90ab-cdef-1234567890ab"}},
+		{name: "grok", p: config.Provider{Harness: config.HarnessGrokBuild, Model: "grok-4.7", Effort: "high"},
+			want: []string{"grok", "-p", promptArg, "--output-format", "stream-json", "--always-approve", "--deny", "mcp__*", "--model", "grok-4.7", "--reasoning-effort", "high"}},
+		{name: "grok resume", p: config.Provider{Harness: config.HarnessGrokBuild}, resume: "6f1e2d3c-4b5a-6978-90ab-cdef12345678",
+			want: []string{"grok", "-p", promptArg, "--output-format", "stream-json", "--always-approve", "--deny", "mcp__*", "--resume", "6f1e2d3c-4b5a-6978-90ab-cdef12345678"}},
 		{name: "unknown harness", p: config.Provider{Harness: "unknown"}, wantErr: true},
 	}
-	for _, h := range []string{config.HarnessCodex, config.HarnessGeminiCLI} {
+	for _, h := range []string{config.HarnessCodex, config.HarnessGeminiCLI, config.HarnessGrokBuild} {
 		if !CanResume(h) {
 			t.Errorf("CanResume(%q) = false, want true", h)
 		}
