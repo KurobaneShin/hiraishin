@@ -68,6 +68,16 @@ func Detect(sys System, claudeDirs []string) ([]Found, error) {
 		p.Windows = []config.Window{{Name: "daily_rpd", Kind: "fixed_reset", DurationHours: 24, FixedResetCron: "0 0 * * *", FixedResetTZ: "America/Los_Angeles"}}
 		found = append(found, Found{ID: "gemini", Binary: path, Provider: p})
 	}
+	if path, err := sys.LookPath("grok"); err == nil {
+		grokP := provider(config.HarnessGrokBuild, "grok-4.7", "", 4, 3, 4, 2, "grok", "")
+		grokP.Windows = []config.Window{{Name: "weekly", Kind: "fixed_reset", DurationHours: 168}}
+		grokP.Sensor.Mode = "output_regex"
+		found = append(found, Found{ID: "grok", Binary: path, Provider: grokP})
+		fast := provider(config.HarnessGrokBuild, "grok-4.7-build-fast", "", 3, 3, 5, 2, "grok", "")
+		fast.Windows = []config.Window{{Name: "weekly", Kind: "fixed_reset", DurationHours: 168}}
+		fast.Sensor.Mode = "output_regex"
+		found = append(found, Found{ID: "grok-fast", Binary: path, Provider: fast})
+	}
 	return found, nil
 }
 
