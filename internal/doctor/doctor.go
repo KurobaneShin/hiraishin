@@ -90,7 +90,7 @@ func Check(ctx context.Context, cfg *config.Config, r *ledger.Tx, deps Deps) (Re
 	}
 	sampled := map[string]time.Time{}
 	for _, w := range windows {
-		if w.SampledAt.After(sampled[w.ProviderID]) {
+		if w.Confidence != ledger.ConfidenceInferred && w.SampledAt.After(sampled[w.ProviderID]) {
 			sampled[w.ProviderID] = w.SampledAt
 		}
 	}

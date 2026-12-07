@@ -315,6 +315,32 @@ func TestSessionIDFollowsFailover(t *testing.T) {
 	}
 }
 
+func TestAWindowResetDoesNotCountAsASensorReading(t *testing.T) {
+	f := setup(t, nil)
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		_, _ = w.Write([]byte(`{"usages":{"limit_5h":{"used_ratio":0.25,"reset_time":"2026-11-22T05:00:00Z"},"limit_7d":{"used_ratio":0.5,"reset_time":"2026-11-25T05:00:00Z"}}}`))
+	}))
+	defer srv.Close()
+	probe := &sensor.Probe{Client: srv.Client(), Getenv: func(k string) string { return map[string]string{"KIMI_TEST_KEY": "k"}[k] },
+		Home: t.TempDir(), Now: f.clock.now, URLs: map[sensor.Family]string{sensor.FamilyKimi: srv.URL}}
+	w := New(f.e, probe, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Second)
+	if err := w.Poll(context.Background()); err != nil || hits != 1 {
+		t.Fatalf("first poll: hits = %d, err = %v", hits, err)
+	}
+	f.clock.add(121 * time.Second)
+	if err := f.e.Ledger.Append(context.Background(), ledger.Event{ProviderID: "kimi", Source: ledger.SourceScheduler, Payload: ledger.WindowReset{WindowName: "5h"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(f.e, probe, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Second).Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if hits != 2 {
+		t.Fatalf("a window reset postponed the due sensor poll: hits = %d, want 2", hits)
+	}
+}
+
 func TestPollSkipsProvidersWithFreshLedgerSamples(t *testing.T) {
 	f := setup(t, nil)
 	hits := 0

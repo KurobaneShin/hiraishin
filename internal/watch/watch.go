@@ -548,7 +548,7 @@ func (w *Watcher) Due(ctx context.Context) ([]string, error) {
 	}
 	sampled := map[string]time.Time{}
 	for _, win := range wins {
-		if win.SampledAt.After(sampled[win.ProviderID]) {
+		if win.Confidence != ledger.ConfidenceInferred && win.SampledAt.After(sampled[win.ProviderID]) {
 			sampled[win.ProviderID] = win.SampledAt
 		}
 	}
