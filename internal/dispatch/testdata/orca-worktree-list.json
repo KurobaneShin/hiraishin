@@ -1,0 +1,180 @@
+{
+  "id": "c071a2b0-d9c6-441d-bc52-8513b55d5496",
+  "ok": true,
+  "result": {
+    "worktrees": [
+      {
+        "id": "78e25ea8-89ef-4c08-8dfa-cb94d08785ff::\\\\wsl.localhost\\Ubuntu\\home\\kurobane\\Projects\\hiraishin",
+        "identity": {
+          "key": "wt2:local:80ac8922-7604-4015-99cf-0dc4d77794be",
+          "executionHostId": "local",
+          "instanceId": "80ac8922-7604-4015-99cf-0dc4d77794be"
+        },
+        "instanceId": "80ac8922-7604-4015-99cf-0dc4d77794be",
+        "repoId": "78e25ea8-89ef-4c08-8dfa-cb94d08785ff",
+        "projectId": "github:kurobaneshin/hiraishin",
+        "hostId": "local",
+        "projectHostSetupId": "78e25ea8-89ef-4c08-8dfa-cb94d08785ff",
+        "path": "\\\\wsl.localhost\\Ubuntu\\home\\kurobane\\Projects\\hiraishin",
+        "head": "2a903713401bafd4993218cc041890988fb97d69",
+        "branch": "refs/heads/main",
+        "isBare": false,
+        "isMainWorktree": true,
+        "displayName": "main",
+        "displayNameMode": "automatic",
+        "comment": "",
+        "linkedIssue": null,
+        "linkedPR": null,
+        "linkedLinearIssue": null,
+        "linkedLinearIssueWorkspaceId": null,
+        "linkedLinearIssueOrganizationUrlKey": null,
+        "linkedGitLabMR": null,
+        "linkedGitLabIssue": null,
+        "linkedBitbucketPR": null,
+        "linkedAzureDevOpsPR": null,
+        "linkedGiteaPR": null,
+        "linkedWorkItem": null,
+        "linkedTaskSourceContext": null,
+        "isArchived": false,
+        "isUnread": false,
+        "isPinned": false,
+        "sortOrder": 1796192736221,
+        "manualOrder": 1795530575278,
+        "lastActivityAt": 1795291938671,
+        "workspaceStatus": "in-progress",
+        "parentWorktreeId": null,
+        "childWorktreeIds": [],
+        "lineage": null,
+        "git": {
+          "path": "\\\\wsl.localhost\\Ubuntu\\home\\kurobane\\Projects\\hiraishin",
+          "head": "2a903713401bafd4993218cc041890988fb97d69",
+          "branch": "refs/heads/main",
+          "isBare": false,
+          "isMainWorktree": true
+        },
+        "linkedItems": []
+      },
+      {
+        "id": "78e25ea8-89ef-4c08-8dfa-cb94d08785ff::\\\\wsl.localhost\\Ubuntu\\home\\kurobane\\orca\\workspaces\\hiraishin\\orca-status-plugin",
+        "identity": {
+          "key": "wt2:local:72ad13ba-4b64-4945-8654-128cd968f9b3",
+          "executionHostId": "local",
+          "instanceId": "72ad13ba-4b64-4945-8654-128cd968f9b3"
+        },
+        "instanceId": "72ad13ba-4b64-4945-8654-128cd968f9b3",
+        "repoId": "78e25ea8-89ef-4c08-8dfa-cb94d08785ff",
+        "projectId": "github:kurobaneshin/hiraishin",
+        "hostId": "local",
+        "projectHostSetupId": "78e25ea8-89ef-4c08-8dfa-cb94d08785ff",
+        "creatorProvenance": {
+          "kind": "host"
+        },
+        "path": "\\\\wsl.localhost\\Ubuntu\\home\\kurobane\\orca\\workspaces\\hiraishin\\orca-status-plugin",
+        "head": "6ff0f2c8746d9fda79531606c64fe21f4260bd6e",
+        "branch": "refs/heads/feat/orca-status-plugin",
+        "isBare": false,
+        "isMainWorktree": false,
+        "displayName": "orca-status-plugin",
+        "displayNameMode": "fixed",
+        "comment": "",
+        "linkedIssue": null,
+        "linkedPR": null,
+        "linkedLinearIssue": null,
+        "linkedLinearIssueWorkspaceId": null,
+        "linkedLinearIssueOrganizationUrlKey": null,
+        "linkedGitLabMR": null,
+        "linkedGitLabIssue": null,
+        "linkedBitbucketPR": null,
+        "linkedAzureDevOpsPR": null,
+        "linkedGiteaPR": null,
+        "linkedWorkItem": null,
+        "linkedTaskSourceContext": null,
+        "isArchived": false,
+        "isUnread": false,
+        "isPinned": false,
+        "sortOrder": 1796204357758,
+        "lastActivityAt": 1795644462677,
+        "createdAt": 1795643393555,
+        "cliProvenance": {
+          "kind": "created-by-cli",
+          "createdAt": 1795643389761,
+          "callerTerminalHandle": "term_a5c1c1d8-1c37-4896-8eed-4b5a768117c1"
+        },
+        "baseRef": "build/v0.1",
+        "workspaceStatus": "in-progress",
+        "parentWorktreeId": null,
+        "childWorktreeIds": [],
+        "lineage": null,
+        "git": {
+          "path": "\\\\wsl.localhost\\Ubuntu\\home\\kurobane\\orca\\workspaces\\hiraishin\\orca-status-plugin",
+          "head": "6ff0f2c8746d9fda79531606c64fe21f4260bd6e",
+          "branch": "refs/heads/feat/orca-status-plugin",
+          "isBare": false,
+          "isMainWorktree": false
+        },
+        "linkedItems": []
+      },
+      {
+        "id": "5027b649-01b1-4e55-9f1b-ebe3b58a713d::\\\\wsl.localhost\\Ubuntu\\home\\kurobane\\Projects\\akashi",
+        "identity": {
+          "key": "wt2:local:3d09cd54-a67d-4f4b-9a35-ee3b9cbeab03",
+          "executionHostId": "local",
+          "instanceId": "3d09cd54-a67d-4f4b-9a35-ee3b9cbeab03"
+        },
+        "instanceId": "3d09cd54-a67d-4f4b-9a35-ee3b9cbeab03",
+        "repoId": "5027b649-01b1-4e55-9f1b-ebe3b58a713d",
+        "projectId": "github:kurobaneshin/akashi",
+        "hostId": "local",
+        "projectHostSetupId": "5027b649-01b1-4e55-9f1b-ebe3b58a713d",
+        "path": "\\\\wsl.localhost\\Ubuntu\\home\\kurobane\\Projects\\akashi",
+        "head": "4069a6cfb2b38047937f77aef14464e270811dd7",
+        "branch": "refs/heads/feat/v0.1-m1",
+        "isBare": false,
+        "isMainWorktree": true,
+        "displayName": "feat/v0.1-m1",
+        "displayNameMode": "automatic",
+        "comment": "",
+        "linkedIssue": null,
+        "linkedPR": null,
+        "linkedLinearIssue": null,
+        "linkedLinearIssueWorkspaceId": null,
+        "linkedLinearIssueOrganizationUrlKey": null,
+        "linkedGitLabMR": null,
+        "linkedGitLabIssue": null,
+        "linkedBitbucketPR": null,
+        "linkedAzureDevOpsPR": null,
+        "linkedGiteaPR": null,
+        "linkedWorkItem": null,
+        "linkedTaskSourceContext": null,
+        "isArchived": false,
+        "isUnread": false,
+        "isPinned": false,
+        "sortOrder": 1796746568125,
+        "lastActivityAt": 0,
+        "workspaceStatus": "in-progress",
+        "parentWorktreeId": null,
+        "childWorktreeIds": [],
+        "lineage": null,
+        "git": {
+          "path": "\\\\wsl.localhost\\Ubuntu\\home\\kurobane\\Projects\\akashi",
+          "head": "4069a6cfb2b38047937f77aef14464e270811dd7",
+          "branch": "refs/heads/feat/v0.1-m1",
+          "isBare": false,
+          "isMainWorktree": true
+        },
+        "linkedItems": []
+      }
+    ],
+    "hostScope": {
+      "hostIds": [
+        "local"
+      ],
+      "omittedHostIds": []
+    },
+    "totalCount": 3,
+    "truncated": false
+  },
+  "_meta": {
+    "runtimeId": "c2e76f02-db4b-4722-8153-74c45d084613"
+  }
+}

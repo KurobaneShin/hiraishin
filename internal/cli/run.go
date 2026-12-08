@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -83,7 +84,7 @@ func runCmd(a *app) *cobra.Command {
 	f.StringVar(&o.worktree, "worktree", ".", "git worktree the agent works in")
 	f.StringVar(&o.role, "role", "default", "role from preferences.toml")
 	f.StringVar(&o.name, "name", "", "job name (default: the brief's directory name)")
-	f.StringVar(&o.report, "report", "", "progress report path (default: report.md next to the brief)")
+	f.StringVar(&o.report, "report", "", "progress report path (default: <brief without extension>.report.md)")
 	f.StringVar(&o.adapter, "adapter", "", "terminal adapter: process, tmux or orca (default: general.default_terminal_adapter)")
 	f.StringVar(&o.provider, "provider", "", "pin the job to one provider (implies --never-switch)")
 	f.BoolVar(&o.neverSwitch, "never-switch", false, "wait for quota instead of switching providers mid-job")
@@ -134,7 +135,7 @@ func (a *app) dispatch(ctx context.Context, o runOpts, source string) (runDoc, e
 	if _, err := os.Stat(brief); err != nil {
 		return runDoc{}, usageError{msg: fmt.Sprintf("brief: %v", err)}
 	}
-	report, err := filepath.Abs(cmp.Or(o.report, filepath.Join(filepath.Dir(brief), "report.md")))
+	report, err := filepath.Abs(cmp.Or(o.report, strings.TrimSuffix(brief, filepath.Ext(brief))+".report.md"))
 	if err != nil {
 		return runDoc{}, err
 	}

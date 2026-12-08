@@ -211,7 +211,7 @@ func (e *env) newJob(name string) job {
 	if err := os.WriteFile(brief, []byte("Persist the game state.\n"), 0o600); err != nil {
 		e.t.Fatal(err)
 	}
-	return job{worktree: wt, brief: brief, report: filepath.Join(dir, "report.md")}
+	return job{worktree: wt, brief: brief, report: filepath.Join(dir, "brief.report.md")}
 }
 
 func jobID(t *testing.T, out string) string {

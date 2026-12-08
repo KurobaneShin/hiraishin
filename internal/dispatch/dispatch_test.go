@@ -236,17 +236,43 @@ func TestTmuxAdapter(t *testing.T) {
 }
 
 func TestOrcaAdapter(t *testing.T) {
-	argsFile := filepath.Join(t.TempDir(), "args")
-	fakeBin(t, "orca-ide", `printf '%s\n' "$@" > `+quote(argsFile)+`; echo '{"ok":true,"result":{"terminal":{"handle":"term_7"}}}'`)
-	a, _ := NewAdapter(AdapterOrca)
-	h, err := a.Spawn(context.Background(), Launch{Title: "job@agy", Worktree: "/wt", Script: "/d/run.sh"})
-	if err != nil || h != "orca:term_7" {
-		t.Fatalf("spawn = %q %v", h, err)
+	fixture, err := filepath.Abs(filepath.Join("testdata", "orca-worktree-list.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(argsFile)
-	want := "terminal\ncreate\n--worktree\npath:/wt\n--title\njob@agy\n--command\nbash '/d/run.sh'\n--json\n"
-	if string(got) != want {
-		t.Errorf("args = %q", got)
+	argsFile := filepath.Join(t.TempDir(), "args")
+	fakeBin(t, "orca-ide", `if [ "$1 $2" = "worktree list" ]; then cat `+quote(fixture)+`; exit; fi
+printf '%s\n' "$@" > `+quote(argsFile)+`
+case "$4" in
+path:/missing) echo '{"ok":false,"error":{"code":"selector_not_found"}}'; exit 1 ;;
+esac
+echo '{"ok":true,"result":{"terminal":{"handle":"term_7"}}}'`)
+	t.Setenv("WSL_DISTRO_NAME", "Ubuntu")
+	a, _ := NewAdapter(AdapterOrca)
+	for _, tc := range []struct{ worktree, selector string }{
+		{"/home/kurobane/Projects/akashi", `id:5027b649-01b1-4e55-9f1b-ebe3b58a713d::\\wsl.localhost\Ubuntu\home\kurobane\Projects\akashi`},
+		{"/home/kurobane/Projects/hiraishin/", `id:78e25ea8-89ef-4c08-8dfa-cb94d08785ff::\\wsl.localhost\Ubuntu\home\kurobane\Projects\hiraishin`},
+		{"/wt", "path:/wt"},
+	} {
+		h, err := a.Spawn(context.Background(), Launch{Title: "job@agy", Worktree: tc.worktree, Script: "/d/run.sh"})
+		if err != nil || h != "orca:term_7" {
+			t.Fatalf("spawn %s = %q %v", tc.worktree, h, err)
+		}
+		got, _ := os.ReadFile(argsFile)
+		want := "terminal\ncreate\n--worktree\n" + tc.selector + "\n--title\njob@agy\n--command\nbash '/d/run.sh'\n--json\n"
+		if string(got) != want {
+			t.Errorf("args for %s = %q", tc.worktree, got)
+		}
+	}
+	t.Setenv("WSL_DISTRO_NAME", "Debian")
+	if _, err := a.Spawn(context.Background(), Launch{Title: "job@agy", Worktree: "/home/kurobane/Projects/akashi", Script: "/d/run.sh"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(argsFile); !strings.Contains(string(got), "\npath:/home/kurobane/Projects/akashi\n") {
+		t.Errorf("other distro matched a UNC path: %q", got)
+	}
+	if _, err := a.Spawn(context.Background(), Launch{Title: "job@agy", Worktree: "/missing", Script: "/d/run.sh"}); err == nil || !strings.Contains(err.Error(), "selector_not_found") {
+		t.Errorf("orca error reply lost: %v", err)
 	}
 	if _, err := NewAdapter("screen"); err == nil {
 		t.Error("unknown adapter accepted")
@@ -294,6 +320,10 @@ func TestResumePrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const waitRule = "Do not wait more than 5 minutes for CI, a deploy or any other external job: push, write the run ID and URL in the report, and end the job.\n"
+	if !strings.HasSuffix(got, "keep the report current.\n"+waitRule) {
+		t.Errorf("resume prompt lacks the external wait rule:\n%s", got)
+	}
 	for _, want := range []string{"resuming job persist-all (job_1)", "previous agent (kimi) stopped: 429 You've reached your 5-hour usage limit", " M a.go\n?? new/b.go", " a.go | 2 +-", "- [x] step 1", "Do not reset", "session id was ses_k1", "memory_read_session_observations (session_id ses_k1, order desc)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("prompt missing %q:\n%s", want, got)
@@ -307,7 +337,7 @@ func TestResumePrompt(t *testing.T) {
 		t.Errorf("custom = %q %v", got, err)
 	}
 	cont, err := ContinuePrompt(d)
-	if err != nil || !strings.Contains(cont, "quota has reset") || !strings.Contains(cont, "Continue the brief at /b.md") {
+	if err != nil || !strings.Contains(cont, "quota has reset") || !strings.Contains(cont, "Continue the brief at /b.md") || !strings.HasSuffix(cont, waitRule) {
 		t.Errorf("continue = %q %v", cont, err)
 	}
 	d.SessionID = ""
@@ -315,11 +345,11 @@ func TestResumePrompt(t *testing.T) {
 		t.Errorf("prompt without a session mentions ai-memory:\n%s", got)
 	}
 	initial, err := InitialPrompt(d)
-	if err != nil || !strings.Contains(initial, "Read the brief at /b.md") || !strings.HasSuffix(initial, "open questions.\n") {
+	if err != nil || !strings.Contains(initial, "Read the brief at /b.md") || !strings.HasSuffix(initial, "open questions.\n"+waitRule) {
 		t.Errorf("initial = %q %v", initial, err)
 	}
 	d.Enrichment = "<related-docs>\n- qmd://orca/x.md:1\n</related-docs>\n"
-	if got, _ := InitialPrompt(d); !strings.Contains(got, "open questions.\n\n"+d.Enrichment) {
+	if got, _ := InitialPrompt(d); !strings.Contains(got, "open questions.\n"+waitRule+"\n"+d.Enrichment) {
 		t.Errorf("initial with enrichment = %q", got)
 	}
 	if got, _ := ResumePrompt(d, ""); !strings.Contains(got, "- [x] step 1\n\n\n"+d.Enrichment+"\nInspect the diff") {

@@ -82,7 +82,7 @@ func TestRunDispatchesInWorktree(t *testing.T) {
 		t.Fatalf("run = %q", out)
 	}
 	job, attempts := h.job(id)
-	if job.State != ledger.JobRunningState || job.Name != "persist-all" || job.ReportPath != filepath.Join(filepath.Dir(brief), "report.md") || len(attempts) != 1 {
+	if job.State != ledger.JobRunningState || job.Name != "persist-all" || job.ReportPath != filepath.Join(filepath.Dir(brief), "brief.report.md") || len(attempts) != 1 {
 		t.Fatalf("job = %+v attempts = %d", job, len(attempts))
 	}
 	if code := waitExit(t, attempts[0].Dir); code != 0 {
@@ -91,6 +91,17 @@ func TestRunDispatchesInWorktree(t *testing.T) {
 	seen, _ := os.ReadFile(filepath.Join(wt, "seen-prompt.txt"))
 	if !strings.Contains(string(seen), "Read the brief at "+brief) {
 		t.Errorf("prompt = %q", seen)
+	}
+	sibling := filepath.Join(filepath.Dir(brief), "deploy.md")
+	if err := os.WriteFile(sibling, []byte("ship it\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if job, _ := h.job(jobIDRe.FindString(h.run(0, "run", "--brief", sibling, "--worktree", wt, "--adapter", "process"))); job.ReportPath != filepath.Join(filepath.Dir(brief), "deploy.report.md") {
+		t.Errorf("sibling brief report = %q", job.ReportPath)
+	}
+	explicit := filepath.Join(t.TempDir(), "report.md")
+	if job, _ := h.job(jobIDRe.FindString(h.run(0, "run", "--brief", sibling, "--worktree", wt, "--adapter", "process", "--report", explicit))); job.ReportPath != explicit {
+		t.Errorf("explicit report = %q", job.ReportPath)
 	}
 	h.run(2, "run", "--worktree", wt)
 	h.run(2, "run", "--brief", brief, "--worktree", t.TempDir())

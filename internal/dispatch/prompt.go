@@ -8,7 +8,10 @@ import (
 	"text/template"
 )
 
-const reportTailBytes = 16 << 10
+const (
+	reportTailBytes  = 16 << 10
+	externalWaitRule = "Do not wait more than 5 minutes for CI, a deploy or any other external job: push, write the run ID and URL in the report, and end the job."
+)
 
 type PromptData struct {
 	JobID        string
@@ -27,6 +30,7 @@ type PromptData struct {
 var initialPrompt = template.Must(template.New("initial").Parse(`You are working on job {{.JobName}} ({{.JobID}}) in the git worktree {{.Worktree}}.
 Read the brief at {{.BriefPath}} and follow it.
 Keep {{.ReportPath}} current with progress, decisions and open questions.
+` + externalWaitRule + `
 {{- with .Enrichment}}
 
 {{.}}{{end}}
@@ -54,11 +58,13 @@ HEAD: {{or .Checkpoint.Head "(no commits)"}}
 {{with .Enrichment}}
 {{.}}{{end}}
 Inspect the diff, continue the brief from this state, and keep the report current.
+` + externalWaitRule + `
 `))
 
 var continuePrompt = template.Must(template.New("continue").Parse(`Your quota has reset; you were stopped mid-task on job {{.JobName}} ({{.JobID}}): {{.Reason}}.
 Continue the brief at {{.BriefPath}} from where you stopped. The worktree {{.Worktree}} is as you left it.
 Keep {{.ReportPath}} current.
+` + externalWaitRule + `
 `))
 
 func ContinuePrompt(d PromptData) (string, error) { return render(continuePrompt, d) }
