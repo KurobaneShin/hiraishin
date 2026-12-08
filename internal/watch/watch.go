@@ -26,6 +26,12 @@ import (
 
 const maxReadPerTick = 1 << 20
 
+const (
+	maxDegradedResumes = 3
+	exitDegraded       = "provider_degraded"
+	exitDegradedLimit  = "provider_degraded_limit"
+)
+
 type Watcher struct {
 	engine         *engine.Engine
 	probe          *sensor.Probe
@@ -39,10 +45,11 @@ type Watcher struct {
 }
 
 type tail struct {
-	offset       int64
-	partial      []byte
-	sessionSeen  bool
-	degradedSeen bool
+	offset         int64
+	partial        []byte
+	sessionSeen    bool
+	degradedSeen   bool
+	degradedReason string
 }
 
 func New(e *engine.Engine, probe *sensor.Probe, log *slog.Logger, grace time.Duration) *Watcher {
@@ -177,7 +184,7 @@ func (w *Watcher) check(ctx context.Context, job ledger.JobRow, att ledger.Attem
 		}
 		sig = w.tracker.Observe(att.ProviderID, sig, now)
 		if sig.Kind == sensor.Degraded {
-			t.degradedSeen = true
+			t.degradedSeen, t.degradedReason = true, sig.Excerpt
 			if sig.Escalate != nil && sig.Escalate.After > 0 {
 				if _, queued := w.pendingConfirm[att.ProviderID]; !queued {
 					w.pendingConfirm[att.ProviderID] = now.Add(sig.Escalate.After)
@@ -198,7 +205,7 @@ func (w *Watcher) check(ctx context.Context, job ledger.JobRow, att ledger.Attem
 		code = -1
 	}
 	cp, _ := dispatch.ReadCheckpoint(ctx, job.WorktreePath)
-	degraded := t.degradedSeen
+	degraded, degradedReason := t.degradedSeen, t.degradedReason
 	delete(w.tails, att.ID)
 	if code == 0 {
 		if !degraded {
@@ -217,6 +224,20 @@ func (w *Watcher) check(ctx context.Context, job ledger.JobRow, att ledger.Attem
 		w.recordOutcome(ctx, job.ID)
 		return nil
 	}
+	if degraded {
+		exitReason, err := w.degradedExitReason(ctx, job.ID)
+		if err != nil {
+			return err
+		}
+		if exitReason == exitDegraded || !job.NeverSwitch {
+			evs = append(evs, w.burnEvents(ctx, job.ID, att, e.Now())...)
+			evs = append(evs, ledger.Event{JobID: job.ID, ProviderID: att.ProviderID, Source: ledger.SourceWatcher, Payload: ledger.FailoverStarted{
+				AttemptID: att.ID, FromProvider: att.ProviderID, Reason: degradedReason, ExitReason: exitReason, HeadCommit: cp.Head, DirtyFiles: cp.Dirty,
+			}})
+			w.log.Warn("agent exited while its provider was degraded, rescheduling", "job", job.ID, "provider", att.ProviderID, "code", code, "exit_reason", exitReason)
+			return e.Ledger.Append(ctx, evs...)
+		}
+	}
 	reason := fmt.Sprintf("agent exited with code %d", code)
 	if code == -1 {
 		reason = "agent process ended without an exit code"
@@ -233,6 +254,23 @@ func (w *Watcher) check(ctx context.Context, job ledger.JobRow, att ledger.Attem
 	}
 	w.recordOutcome(ctx, job.ID)
 	return nil
+}
+
+func (w *Watcher) degradedExitReason(ctx context.Context, jobID string) (string, error) {
+	atts, err := w.engine.Ledger.Reader().Attempts(ctx, jobID)
+	if err != nil {
+		return "", err
+	}
+	resumes := 0
+	for _, a := range atts {
+		if a.ExitReason == exitDegraded {
+			resumes++
+		}
+	}
+	if resumes >= maxDegradedResumes {
+		return exitDegradedLimit, nil
+	}
+	return exitDegraded, nil
 }
 
 func (w *Watcher) recordOutcome(ctx context.Context, jobID string) {
@@ -477,7 +515,7 @@ func (w *Watcher) reschedule(ctx context.Context, job ledger.JobRow, att *ledger
 }
 
 func (w *Watcher) resumable(job ledger.JobRow, att *ledger.AttemptRow) bool {
-	if att == nil || att.EndedAt.IsZero() || job.NativeSessionID == "" {
+	if att == nil || att.EndedAt.IsZero() || job.NativeSessionID == "" || att.ExitReason == exitDegradedLimit {
 		return false
 	}
 	p, ok := w.engine.Cfg.Providers[att.ProviderID]
@@ -494,6 +532,9 @@ func (w *Watcher) resetAt(ctx context.Context, tx *ledger.Tx, providerID string)
 	for _, p := range providers {
 		if p.ID != providerID {
 			continue
+		}
+		if p.CooldownUntil.After(w.engine.Now()) {
+			latest = p.CooldownUntil
 		}
 		for _, win := range p.Windows {
 			if win.UsedPct == nil || *win.UsedPct < reserve {
