@@ -2,11 +2,14 @@ package dispatch
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -62,7 +65,7 @@ func output(ctx context.Context, name string, argv ...string) (string, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("%s %s: %w: %s", name, strings.Join(argv, " "), err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("%s %s: %w: %s", name, strings.Join(argv, " "), err, cmp.Or(strings.TrimSpace(stderr.String()), strings.TrimSpace(string(out))))
 	}
 	return strings.TrimRight(string(out), " \t\r\n"), nil
 }
@@ -84,8 +87,51 @@ func (tmux) Spawn(ctx context.Context, l Launch) (string, error) {
 
 type orca struct{}
 
+type orcaWorktreeList struct {
+	Result struct {
+		Worktrees []struct {
+			ID   string `json:"id"`
+			Path string `json:"path"`
+		} `json:"worktrees"`
+	} `json:"result"`
+}
+
+func orcaSelector(ctx context.Context, worktree string) (string, error) {
+	out, err := output(ctx, orcaBinary, "worktree", "list", "--json")
+	if err != nil {
+		return "", err
+	}
+	var list orcaWorktreeList
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		return "", fmt.Errorf("orca worktree list: %w", err)
+	}
+	want, distro := filepath.Clean(worktree), os.Getenv("WSL_DISTRO_NAME")
+	for _, w := range list.Result.Worktrees {
+		if w.ID != "" && wslPath(w.Path, distro) == want {
+			return "id:" + w.ID, nil
+		}
+	}
+	return "path:" + worktree, nil
+}
+
+func wslPath(p, distro string) string {
+	if distro != "" {
+		for _, host := range []string{`\\wsl.localhost\`, `\\wsl$\`} {
+			prefix := host + distro + `\`
+			if len(p) >= len(prefix) && strings.EqualFold(p[:len(prefix)], prefix) {
+				return filepath.Clean("/" + strings.ReplaceAll(p[len(prefix):], `\`, "/"))
+			}
+		}
+	}
+	return filepath.Clean(p)
+}
+
 func (orca) Spawn(ctx context.Context, l Launch) (string, error) {
-	out, err := output(ctx, orcaBinary, "terminal", "create", "--worktree", "path:"+l.Worktree, "--title", l.Title, "--command", "bash "+quote(l.Script), "--json")
+	selector, err := orcaSelector(ctx, l.Worktree)
+	if err != nil {
+		return "", err
+	}
+	out, err := output(ctx, orcaBinary, "terminal", "create", "--worktree", selector, "--title", l.Title, "--command", "bash "+quote(l.Script), "--json")
 	if err != nil {
 		return "", err
 	}
