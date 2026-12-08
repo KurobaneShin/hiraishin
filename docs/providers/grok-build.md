@@ -39,6 +39,22 @@ grok -p "$prompt" \
 
 Live resume of session `01a251ff-426a-7442-9485-8224aacab96e` returned the same id, `is_error: false`, exit 0.
 
+### Resume After Overload
+
+A headless run that waits too long for the model gives up on its own and exits 1:
+
+```text
+Error: Internal error: {"message": "The model did not answer within 300s, the headless retry deadline.", "error_kind": "retry_deadline"}
+```
+
+Two `grok-build` jobs died this way on 2026-12-07. `grok.overloaded` classifies the line as `DEGRADED` (30s cooldown). When an attempt exits nonzero after the watcher has seen a `DEGRADED` line, the job is not failed:
+
+1. The attempt ends with `exit_reason = provider_degraded` and the job goes to `FAILING_OVER`.
+2. The job waits in `WAITING_QUOTA` until the provider cooldown ends, then relaunches on the same provider with `--resume <session_id>` and the continue prompt. The overload line is the stated reason.
+3. The fourth degraded exit of the same job ends as `provider_degraded_limit`. The job then fails over to another allowed provider outside the `grok` pool, with the cross-provider resume prompt. A `never_switch_mid_task` job fails instead.
+
+With no session id seen, the first degraded exit already fails over to another provider. The rule lives in `internal/watch/watch.go` and applies to every harness, not only `grok-build`.
+
 ### Interactive
 
 ```bash
@@ -54,7 +70,7 @@ Not used by `hiraishin`.
 | `-p` / `--prompt`, `--prompt-file` | Headless prompt | Yes (`-p` and the script's `$prompt`) | `grok --help`, `14-headless-mode.md` | verified 1.0.104 |
 | `--output-format stream-json` | Newline-delimited events (`system/init`, `assistant`, `result`) | Yes | `14-headless-mode.md`, live runs | verified 1.0.104 |
 | `--always-approve` | Run tools without an approval prompt | Yes | `14-headless-mode.md`, `22-permissions-and-safety.md` | verified 1.0.104 |
-| `--resume` / `-r <session id>` | Resume that session | Yes, on failover to the same provider | `14-headless-mode.md`, live resume | verified 1.0.104 |
+| `--resume` / `-r <session id>` | Resume that session | Yes, on failover to the same provider and after an overload exit | `14-headless-mode.md`, live resume | verified 1.0.104 |
 | `--model` / `-m` | Model id | Yes, when `model` is set | `grok --help`, live `grok-4.7` and `grok-4.7-build-fast` | verified 1.0.104 |
 | `--reasoning-effort` / `--effort` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | Yes, when `effort` is set. The harness does not validate the level | `14-headless-mode.md`, `grok --help` | verified 1.0.104 |
 | `--permission-mode bypassPermissions` | Same mode as `--always-approve` | No. The harness passes `--always-approve` | `14-headless-mode.md` | verified 1.0.104 |
@@ -106,7 +122,7 @@ Fixtures: [internal/sensor/testdata/fixtures/grok/](../../internal/sensor/testda
 |---|---|---|---|---|---|
 | `grok.auth` | `AUTH_ERROR` | — | — | `not signed in`, `invalid api key`, `authentication failed`, `401` next to unauthorized, `error`/`status` 401 | binary 1.0.104 |
 | `grok.limit_weekly` | `EXHAUSTED` | `weekly` | — | weekly limit, free Grok Build usage limit, free usage limit, credit limit, plan rate limit, `usage limit reached`, `usage balance exhausted`, `out of credits`, `free-usage-exhausted` / `free_usage_exhausted`, spending cap, team API rate limit | binary 1.0.104 |
-| `grok.overloaded` | `DEGRADED` | — | 30s | `temporarily overloaded`, `temporarily unavailable`, `overloaded_error`. Checked before the 429 rule so `HTTP 429` on an overload sentence stays a short cooldown | binary 1.0.104 |
+| `grok.overloaded` | `DEGRADED` | — | 30s | `temporarily overloaded`, `temporarily unavailable`, `overloaded_error`, `"error_kind": "retry_deadline"`. Checked before the 429 rule so `HTTP 429` on an overload sentence stays a short cooldown | binary 1.0.104 |
 | `grok.rate_429` | `DEGRADED` | — | 1m | `429`, `too many requests`, `rate_limit_exceeded` | binary 1.0.104 |
 
 Not quota: `permission required:`, `Error: max turns reached`, bare UI labels `Weekly limit` / `Monthly limit`, and a retry line such as `subagent turn rate limited; waiting` (`rate limit` is a prefix of `rate limited`). Bare HTTP 402 and 403 are not mapped. `You hit your free usage limit.` is packed in the binary next to `status 403`; the fixture is the sentence alone.

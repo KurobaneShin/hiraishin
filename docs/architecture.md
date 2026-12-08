@@ -138,7 +138,7 @@ Primary key: `(provider_id, window_name)`.
 | `decision_id` | `TEXT` | `NOT NULL REFERENCES decisions(decision_id)` | Decision that selected this provider |
 | `start_commit` | `TEXT` | `NULL` | `HEAD` SHA when attempt started |
 | `end_commit` | `TEXT` | `NULL` | `HEAD` SHA when attempt stopped |
-| `exit_reason` | `TEXT` | `NULL` | `completed`, `quota_exhausted`, `auth_error`, `process_error`, `timeout`, `user_stop` |
+| `exit_reason` | `TEXT` | `NULL` | `completed`, `quota_exhausted`, `auth_error`, `process_error`, `provider_degraded`, `provider_degraded_limit`, `timeout`, `user_stop` |
 | `started_at` | `TEXT` | `NOT NULL` | Start timestamp |
 | `ended_at` | `TEXT` | `NULL` | End timestamp |
 
@@ -254,6 +254,7 @@ stateDiagram-v2
     RUNNING --> COMPLETED: exit 0 & completion marker (e.g. report/PR)
     RUNNING --> FAILING_OVER: watcher detects quota exhaustion\n(and never_switch == false)
     RUNNING --> WAITING_QUOTA: watcher detects quota exhaustion\n(and never_switch == true)
+    RUNNING --> FAILING_OVER: nonzero exit after a DEGRADED line\n(same-session resume after cooldown, max 3)
     RUNNING --> FAILED: non-quota crash exceeding retry cap
     RUNNING --> CANCELLED: hiraishin cancel
 
