@@ -106,12 +106,27 @@ func orcaSelector(ctx context.Context, worktree string) (string, error) {
 		return "", fmt.Errorf("orca worktree list: %w", err)
 	}
 	want, distro := filepath.Clean(worktree), os.Getenv("WSL_DISTRO_NAME")
+	main, repo := mainCheckout(ctx, want), ""
 	for _, w := range list.Result.Worktrees {
-		if w.ID != "" && wslPath(w.Path, distro) == want {
+		if w.ID == "" {
+			continue
+		}
+		switch wslPath(w.Path, distro) {
+		case want:
 			return "id:" + w.ID, nil
+		case main:
+			repo = cmp.Or(repo, "id:"+w.ID)
 		}
 	}
-	return "path:" + worktree, nil
+	return cmp.Or(repo, "path:"+worktree), nil
+}
+
+func mainCheckout(ctx context.Context, worktree string) string {
+	common, err := git(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil || filepath.Base(common) != ".git" {
+		return ""
+	}
+	return filepath.Dir(common)
 }
 
 func wslPath(p, distro string) string {
@@ -132,6 +147,13 @@ func (orca) Spawn(ctx context.Context, l Launch) (string, error) {
 		return "", err
 	}
 	out, err := output(ctx, orcaBinary, "terminal", "create", "--worktree", selector, "--title", l.Title, "--command", "bash "+quote(l.Script), "--json")
+	if err != nil && strings.Contains(err.Error(), "selector_not_found") {
+		h, perr := process{}.Spawn(ctx, l)
+		if perr != nil {
+			return "", errors.Join(err, perr)
+		}
+		return h + " (orca fallback: " + selector + " not in Orca)", nil
+	}
 	if err != nil {
 		return "", err
 	}

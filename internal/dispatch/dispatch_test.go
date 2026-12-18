@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -277,6 +278,43 @@ echo '{"ok":true,"result":{"terminal":{"handle":"term_7"}}}'`)
 	if _, err := NewAdapter("screen"); err == nil {
 		t.Error("unknown adapter accepted")
 	}
+}
+
+func TestOrcaAdapterUnlistedWorktree(t *testing.T) {
+	main, other := gitRepo(t), gitRepo(t)
+	wt := filepath.Join(t.TempDir(), "wt")
+	if out, err := exec.CommandContext(context.Background(), "git", "-C", main, "worktree", "add", "-q", "--detach", wt).CombinedOutput(); err != nil {
+		t.Fatalf("worktree add: %v %s", err, out)
+	}
+	list := filepath.Join(t.TempDir(), "list.json")
+	if err := os.WriteFile(list, []byte(`{"ok":true,"result":{"worktrees":[{"id":"r1::main","path":`+strconv.Quote(main)+`}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	argsFile := filepath.Join(t.TempDir(), "args")
+	fakeBin(t, "orca-ide", `if [ "$1 $2" = "worktree list" ]; then cat `+quote(list)+`; exit; fi
+printf '%s\n' "$@" > `+quote(argsFile)+`
+case "$4" in
+path:*) echo '{"ok":false,"error":{"code":"selector_not_found"}}'; exit 1 ;;
+esac
+echo '{"ok":true,"result":{"terminal":{"handle":"term_7"}}}'`)
+	t.Setenv("WSL_DISTRO_NAME", "")
+	a, _ := NewAdapter(AdapterOrca)
+	if h, err := a.Spawn(context.Background(), Launch{Title: "job@agy", Worktree: wt, Script: "/d/run.sh"}); err != nil || h != "orca:term_7" {
+		t.Fatalf("spawn in listed repo = %q %v", h, err)
+	}
+	if got, _ := os.ReadFile(argsFile); !strings.Contains(string(got), "\nid:r1::main\n") {
+		t.Errorf("worktree of a listed repo not routed to its checkout: %q", got)
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, ScriptFile)
+	if err := os.WriteFile(script, []byte("pwd > "+quote(filepath.Join(dir, "pwd"))+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h, err := a.Spawn(context.Background(), Launch{Title: "job@agy", Worktree: other, Script: script})
+	if err != nil || !strings.HasPrefix(h, "pid:") || !strings.Contains(h, "orca fallback: path:"+other) {
+		t.Fatalf("spawn outside Orca = %q %v", h, err)
+	}
+	waitFor(t, "pwd file", func() bool { b, _ := os.ReadFile(filepath.Join(dir, "pwd")); return len(b) > 0 })
 }
 
 func TestCheckpoint(t *testing.T) {
