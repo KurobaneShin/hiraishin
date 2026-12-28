@@ -156,6 +156,7 @@ func accountPools(cfg *config.Config) []string {
 
 func (w *Watcher) check(ctx context.Context, job ledger.JobRow, att ledger.AttemptRow) error {
 	e := w.engine
+	running := dispatch.Alive(att.Dir) || !started(att.Dir)
 	code, exited, err := dispatch.ExitCode(att.Dir)
 	if err != nil {
 		return err
@@ -198,7 +199,7 @@ func (w *Watcher) check(ctx context.Context, job ledger.JobRow, att ledger.Attem
 		}
 		return w.failover(ctx, job, att, sig)
 	}
-	if !exited && (dispatch.Alive(att.Dir) || !started(att.Dir)) {
+	if !exited && running {
 		return e.Ledger.Append(ctx, evs...)
 	}
 	if !exited {
