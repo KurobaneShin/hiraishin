@@ -85,7 +85,7 @@ func TestScoringFormula(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := candidate(t, d, "kimi")
-	wantE := 0.76 * (1 - 72.0/300) * 1.6
+	wantE := (1 - 72.0/300) * (1 - math.Exp(-76/expiryScalePct))
 	wantS := 0.6*0.75 + 0.4*0.62
 	if !near(k.Features.Quality, 0.75) || !near(k.Features.Expiry, math.Min(wantE, 1)) || !near(k.Features.Scarcity, wantS) || !near(k.Features.Latency, 0.75) {
 		t.Fatalf("features = %+v", *k.Features)
@@ -261,7 +261,7 @@ func TestExpiryFallsBackToTheShortestWindowWithAKnownReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := candidate(t, d, "kimi")
-	want := 0.14 * (1 - 72.0/168) * expiryGain
+	want := (1 - 72.0/168) * (1 - math.Exp(-14/expiryScalePct))
 	if k.ExpiryNeutral || !near(k.Features.Expiry, want) {
 		t.Fatalf("expiry = %v neutral = %v, want %v from the weekly window", k.Features.Expiry, k.ExpiryNeutral, want)
 	}
@@ -411,7 +411,7 @@ func TestExpiryCountsOnlyTheRoomLongerWindowsLeave(t *testing.T) {
 		t.Fatal(err)
 	}
 	k, a := candidate(t, d, "kimi"), candidate(t, d, "agy")
-	if want := 0.15 * (1 - 2.0/5) * expiryGain; !near(k.Features.Expiry, want) || k.ExpiryLimitedBy != "weekly" {
+	if want := (1 - 2.0/5) * (1 - math.Exp(-15/expiryScalePct)); !near(k.Features.Expiry, want) || k.ExpiryLimitedBy != "weekly" {
 		t.Errorf("kimi expiry = %v limited by %q, want %v limited by weekly", k.Features.Expiry, k.ExpiryLimitedBy, want)
 	}
 	if a.Features.Expiry != 0 || a.ExpiryLimitedBy != "weekly" {
@@ -621,5 +621,79 @@ func TestBacklogRunsOnlyOnQuotaForecastToGoUnused(t *testing.T) {
 	}
 	if d := decide(false, 0, nil); candidate(t, d, "sonnet").Status == StatusRejected {
 		t.Errorf("a normal job must ignore the backlog rule: %v", candidate(t, d, "sonnet").Rejections)
+	}
+}
+
+func nearLimitRequest(claude *forecast.Forecast, burn map[string]map[string]JobBurn) Request {
+	cfg := baseConfig()
+	claudeCfg := prov(4, 4, 3, 0, false)
+	claudeCfg.Windows = []config.Window{{Name: "weekly", Kind: "fixed_reset", DurationHours: 168}}
+	cfg.Providers["claude"] = claudeCfg
+	cfg.Roles["build"] = config.Role{AllowedProviders: []string{"kimi", "claude"}, MinQualityTier: 3}
+	ps := snapshot(cfg, func(m map[string]*Provider) {
+		setWindow(m["claude"], "weekly", 86, now.Add(10*time.Hour))
+		m["claude"].Windows[0].Forecast = claude
+		setWindow(m["kimi"], "5h", 40, now.Add(3*time.Hour))
+		setWindow(m["kimi"], "weekly", 30, now.Add(5*24*time.Hour))
+	})
+	return Request{Job: Job{ID: "j", Role: "build"}, Trigger: TriggerInitial, Now: now, Config: cfg, Providers: ps, JobBurn: burn}
+}
+
+func claudeWeeklyBurn(rate, minutes float64) map[string]map[string]JobBurn {
+	return map[string]map[string]JobBurn{"claude": {"weekly": {PctPerHour: rate, DurationMin: minutes, Samples: 20}}}
+}
+
+func TestExpiringWeeklyQuotaWinsWhenItsHeadroomOutlastsTheJob(t *testing.T) {
+	d, err := Select(nearLimitRequest(paced(0, 1, false, 10*time.Hour), claudeWeeklyBurn(1.4, 60)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := candidate(t, d, "claude")
+	if d.ChosenProvider != "claude" || c.DegradedPenalty != 0 || !c.NearLimitHeadroom || c.State != ledger.StateDegraded {
+		t.Fatalf("weekly 86%% resetting in 10h must win without a penalty: %+v\n%s", c, d.Summary)
+	}
+	if c.Features.Expiry < 0.85 {
+		t.Errorf("14%% lost in 10h scores %.2f, want it to approach 1", c.Features.Expiry)
+	}
+}
+
+func TestNearLimitPenaltyStaysWithoutProvenHeadroom(t *testing.T) {
+	pace := paced(0, 1, false, 10*time.Hour)
+	for name, tt := range map[string]struct {
+		burn     map[string]map[string]JobBurn
+		trigger  string
+		penalty  float64
+		headroom bool
+	}{
+		"no measured burn per job":           {nil, TriggerInitial, DegradedPenalty, false},
+		"job ends below the reserve":         {claudeWeeklyBurn(5, 120), TriggerInitial, 0, true},
+		"failover job crosses the reserve":   {claudeWeeklyBurn(6.5, 120), TriggerFailover, DegradedPenalty, false},
+		"the reset comes before the job end": {claudeWeeklyBurn(1, 6000), TriggerInitial, 0, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := nearLimitRequest(pace, tt.burn)
+			req.Trigger = tt.trigger
+			d, err := Select(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := candidate(t, d, "claude")
+			if c.Status == StatusRejected || c.DegradedPenalty != tt.penalty || c.NearLimitHeadroom != tt.headroom {
+				t.Errorf("penalty = %v headroom = %v rejections = %v, want %v %v", c.DegradedPenalty, c.NearLimitHeadroom, c.Rejections, tt.penalty, tt.headroom)
+			}
+		})
+	}
+}
+
+func TestExpiryCountsOnlyQuotaTheCurrentBurnLeavesUnused(t *testing.T) {
+	expiry := func(risk float64) float64 {
+		d, err := Select(nearLimitRequest(paced(1, risk, risk == 0, 10*time.Hour), nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return candidate(t, d, "claude").Features.Expiry
+	}
+	if all, half, none := expiry(1), expiry(0.5), expiry(0); all <= half || half <= none || none != 0 {
+		t.Errorf("expiry with all, half and none of the 14%% lost = %v, %v, %v, want a strict fall to 0", all, half, none)
 	}
 }

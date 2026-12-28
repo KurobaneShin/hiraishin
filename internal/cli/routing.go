@@ -22,8 +22,9 @@ const routingHelp = `How hiraishin decides which agent runs a job.
 3. Score: the rest get a score, and the highest score wins
    Four factors, each from 0 to 1, multiplied by the active profile's weights:
      quality    quality_tier 1..5
-     expiring   unused quota that resets soon, so it is spent before it is
-                lost: remaining share x (1 - time to reset / window length),
+     expiring   quota that would be lost at the reset, so it is spent first:
+                the share left unused at the current burn, where 10% already
+                counts almost in full, x (1 - time to reset / window length),
                 from the shortest window whose usage and reset are known;
                 0.50 (neutral) when no window has both
      scarcity   how easy the quota is to replace: 60% from scarcity_tier,
@@ -32,7 +33,9 @@ const routingHelp = `How hiraishin decides which agent runs a job.
    Then small adjustments:
      +0.03 max  position in allowed_providers (first gets the most)
      +0.15      hiraishin prefer <provider>
-     -0.08      near limit: a window at or above warn_used_pct (default 85%)
+     -0.08      near limit: a window at or above warn_used_pct (default 85%),
+                unless the measured burn per job shows that one more job
+                stays below reserve_used_pct
      ±0.12 max  learned from past outcomes of this provider on this role,
                 once it has min_samples of them ([learning], hiraishin learn status);
                 never lets a filtered provider back in

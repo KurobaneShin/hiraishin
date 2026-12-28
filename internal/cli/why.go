@@ -161,6 +161,9 @@ func renderWhy(w io.Writer, job whyJob, d scheduler.Decision, pal palette) {
 				extras = append(extras, fmt.Sprintf("%s %+.3f", e.name, e.v))
 			}
 		}
+		if c.NearLimitHeadroom {
+			extras = append(extras, "near limit (headroom ok)")
+		}
 		if len(extras) > 0 {
 			fmt.Fprintf(&b, "     %-9s %s\n", "bonus", strings.Join(extras, ", "))
 		}
@@ -181,6 +184,8 @@ func expiryNote(c scheduler.Candidate) string {
 		return clean(c.ExpiryLimitedBy) + " runs out first, nothing here expires unused"
 	case c.ExpiryLimitedBy != "":
 		return "capped by the room " + clean(c.ExpiryLimitedBy) + " leaves"
+	case c.Features.Expiry == 0:
+		return "the current burn uses it all before the reset"
 	}
 	return ""
 }
