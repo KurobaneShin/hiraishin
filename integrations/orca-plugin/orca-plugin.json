@@ -1,0 +1,50 @@
+{
+  "manifestVersion": 2,
+  "id": "hiraishin-status",
+  "name": "hiraishin status",
+  "version": "0.1.0",
+  "description": "hiraishin quota windows and running jobs in the status bar, with pause, drain, resume, prefer and profile controls.",
+  "repository": "https://github.com/KurobaneShin/hiraishin",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "hiraishin",
+        "title": "hiraishin",
+        "icon": "zap",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "hiraishin.panel",
+        "title": "hiraishin: Toggle the right sidebar",
+        "action": "sidebar.right.toggle"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "hiraishin",
+        "text": "hiraishin",
+        "icon": "zap",
+        "tooltip": "hiraishin: reading status",
+        "command": "hiraishin.panel"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ]
+}
