@@ -58,6 +58,9 @@ hiraishin pause kimi-native        # also: drain, resume, prefer <p> --ttl 2h, p
 # 8. Live view: window bars, usage trend, reset countdowns, jobs per worktree, recent failovers.
 #    Keys: ↑↓ select a provider, p pause, d drain, r resume, tab next profile, q quit
 hiraishin top
+
+# 9. Free disk: list merged, idle worktrees and old job logs (dry run), then remove them
+hiraishin clean                    # then: hiraishin clean --apply
 ```
 
 Exit codes: `0` success, `1` runtime error, `2` usage error (bad flag, argument or provider name).

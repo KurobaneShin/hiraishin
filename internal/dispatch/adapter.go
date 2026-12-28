@@ -87,31 +87,53 @@ func (tmux) Spawn(ctx context.Context, l Launch) (string, error) {
 
 type orca struct{}
 
-type orcaWorktreeList struct {
-	Result struct {
-		Worktrees []struct {
-			ID   string `json:"id"`
-			Path string `json:"path"`
-		} `json:"worktrees"`
-	} `json:"result"`
+type OrcaWorktree struct {
+	ID       string `json:"id"`
+	Path     string `json:"path"`
+	HostID   string `json:"hostId"`
+	IsPinned bool   `json:"isPinned"`
+}
+
+type OrcaList struct {
+	Worktrees []OrcaWorktree `json:"worktrees"`
+	Truncated bool           `json:"truncated"`
+}
+
+func ListOrcaWorktrees(ctx context.Context, flags ...string) (OrcaList, error) {
+	out, err := output(ctx, orcaBinary, append([]string{"worktree", "list", "--json"}, flags...)...)
+	if err != nil {
+		return OrcaList{}, err
+	}
+	var doc struct {
+		Result OrcaList `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		return OrcaList{}, fmt.Errorf("orca worktree list: %w", err)
+	}
+	distro := os.Getenv("WSL_DISTRO_NAME")
+	for i, w := range doc.Result.Worktrees {
+		doc.Result.Worktrees[i].Path = wslPath(w.Path, distro)
+	}
+	return doc.Result, nil
+}
+
+func RemoveOrcaWorktree(ctx context.Context, id string) error {
+	_, err := output(ctx, orcaBinary, "worktree", "rm", "--worktree", "id:"+id, "--json")
+	return err
 }
 
 func orcaSelector(ctx context.Context, worktree string) (string, error) {
-	out, err := output(ctx, orcaBinary, "worktree", "list", "--json")
+	list, err := ListOrcaWorktrees(ctx)
 	if err != nil {
 		return "", err
 	}
-	var list orcaWorktreeList
-	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		return "", fmt.Errorf("orca worktree list: %w", err)
-	}
-	want, distro := filepath.Clean(worktree), os.Getenv("WSL_DISTRO_NAME")
+	want := filepath.Clean(worktree)
 	main, repo := mainCheckout(ctx, want), ""
-	for _, w := range list.Result.Worktrees {
+	for _, w := range list.Worktrees {
 		if w.ID == "" {
 			continue
 		}
-		switch wslPath(w.Path, distro) {
+		switch w.Path {
 		case want:
 			return "id:" + w.ID, nil
 		case main:

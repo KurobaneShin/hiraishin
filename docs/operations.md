@@ -31,3 +31,30 @@ hiraishin ledger archive --before 30d --to /backups/hiraishin-2026-11-01.db
 Events older than the cutoff are moved into the archive file if they belong to a terminal job (`COMPLETED`, `FAILED`, `CANCELLED`) whose last update is also older than the cutoff, or if they have no `job_id` at all (provider-only events). Events for live jobs, recent decisions and current projections stay in the live ledger.
 
 The command runs in a single transaction and is safe to run while `hiraishin watch` is active.
+
+## `hiraishin clean`
+
+Free disk space held by finished worktrees and old job logs:
+
+```bash
+hiraishin clean                              # dry run: what would go, with size, and what stays, with the reason
+hiraishin clean --apply
+hiraishin clean --older-than 30d --json      # docs/schemas/clean.schema.json
+```
+
+The candidates are the worktrees of ledger jobs, plus `orca-ide worktree list` when Orca answers, plus every other worktree of those repositories (`git worktree list`). Main checkouts are never candidates and are not listed. Without Orca the command says so and cannot see pins. `clean` runs `git fetch origin` once per repository that has an idle worktree with no changes, in the dry run too. If the fetch fails, it warns and uses the refs already there.
+
+A worktree is removed only if all of these hold. Otherwise it is kept, and the first failing one is the reason. Any git error keeps it.
+
+1. No unfinished job uses it or a directory inside it.
+2. It is not locked by git and not pinned in Orca.
+3. No process has its working directory inside it (checked where `/proc` exists).
+4. Its HEAD reflog and its newest job are both older than `--older-than` (default `14d`).
+5. It has no uncommitted or untracked files, no `skip-worktree` or `assume-unchanged` file, and no checked-out submodule.
+6. It is merged into the default branch of origin, by ancestry or by squash (merging it would change nothing).
+7. With a detached HEAD, its reflog holds no commit that only this worktree can reach.
+8. Every ignored path is inside a known cache or build directory (the `cacheDirs` table in `internal/reclaim/decide.go`). A `.env` keeps the worktree.
+
+Removal uses `orca-ide worktree rm` for Orca worktrees and `git worktree remove` for the rest, never with `--force`. The branch is kept. Each worktree is checked again right before its removal. A failed removal does not stop the others, and the exit code is then `1`.
+
+Job logs (`<data_dir>/jobs/<job_id>`) are removed for `COMPLETED`, `FAILED` and `CANCELLED` jobs last updated before the cutoff with no live attempt. `hiraishin` reads those files only while a job is unfinished. Directories with no ledger row are left alone.
