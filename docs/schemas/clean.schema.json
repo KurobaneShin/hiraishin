@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/KurobaneShin/hiraishin/docs/schemas/clean.schema.json",
+  "title": "hiraishin clean JSON result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "apply",
+    "older_than",
+    "orca",
+    "warnings",
+    "worktrees",
+    "logs"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "apply": {
+      "type": "boolean"
+    },
+    "older_than": {
+      "type": "string"
+    },
+    "orca": {
+      "type": "string"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "worktrees": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    },
+    "logs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "action",
+        "reason"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "keep",
+            "remove",
+            "removed",
+            "failed"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

@@ -88,7 +88,7 @@ func newRoot(a *app) *cobra.Command {
 		profileCmd(a), preferCmd(a), pinCmd(a), unpinCmd(a), routingTopic(),
 		outcomeCmd(a), learnCmd(a),
 		providerStateCmd(a, "pause"), providerStateCmd(a, "drain"), providerStateCmd(a, "resume"),
-		doctorCmd(a), ledgerCmd(a),
+		doctorCmd(a), ledgerCmd(a), cleanCmd(a),
 		versionCmd(),
 	)
 	return root
