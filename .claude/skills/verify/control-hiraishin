@@ -200,7 +200,7 @@ cmd_job() {
 	printf '%s\n' "${2:-Persist the game state.}" >"$dir/brief.md"
 	echo "worktree=$wt"
 	echo "brief=$dir/brief.md"
-	echo "report=$dir/report.md"
+	echo "report=$dir/brief.report.md"
 }
 
 cmd_watch() {
