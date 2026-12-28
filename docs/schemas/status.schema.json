@@ -11,7 +11,8 @@
     "watch_running",
     "providers",
     "jobs",
-    "backlog_jobs"
+    "backlog_jobs",
+    "job_list"
   ],
   "properties": {
     "schema_version": {
@@ -38,6 +39,61 @@
       "type": "object",
       "additionalProperties": {
         "type": "integer"
+      }
+    },
+    "job_list": {
+      "description": "Active jobs (queued, dispatching, running, failing over, waiting for quota), one entry each",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "state",
+          "worktree",
+          "backlog",
+          "failover_count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "provider": {
+            "description": "Current provider; absent before the first dispatch",
+            "type": "string"
+          },
+          "worktree": {
+            "type": "string"
+          },
+          "terminal_handle": {
+            "description": "Terminal adapter handle, such as orca:<terminal id>, tmux:<target> or pid:<pid>",
+            "type": "string"
+          },
+          "backlog": {
+            "type": "boolean"
+          },
+          "failover_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     },
     "providers": {

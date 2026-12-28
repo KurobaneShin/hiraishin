@@ -64,6 +64,20 @@ type statusDoc struct {
 	Providers     []statusProvider `json:"providers"`
 	Jobs          map[string]int   `json:"jobs"`
 	BacklogJobs   map[string]int   `json:"backlog_jobs"`
+	JobList       []statusJob      `json:"job_list"`
+}
+
+type statusJob struct {
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	State          string    `json:"state"`
+	Provider       string    `json:"provider,omitempty"`
+	Worktree       string    `json:"worktree"`
+	TerminalHandle string    `json:"terminal_handle,omitempty"`
+	Backlog        bool      `json:"backlog"`
+	FailoverCount  int       `json:"failover_count"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 func statusCmd(a *app) *cobra.Command {
@@ -182,9 +196,11 @@ func buildStatus(snap []scheduler.Provider, rows []ledger.ProviderRow, burn map[
 	for _, r := range rows {
 		lastErr[r.ID], harness[r.ID] = r.LastError, r.Harness
 	}
-	doc := statusDoc{SchemaVersion: 1, GeneratedAt: now.UTC(), Profile: profile, Providers: []statusProvider{}, Jobs: map[string]int{}, BacklogJobs: map[string]int{}}
+	doc := statusDoc{SchemaVersion: 1, GeneratedAt: now.UTC(), Profile: profile, Providers: []statusProvider{}, Jobs: map[string]int{}, BacklogJobs: map[string]int{}, JobList: []statusJob{}}
 	for _, j := range jobs {
 		doc.Jobs[j.State]++
+		doc.JobList = append(doc.JobList, statusJob{ID: j.ID, Name: j.Name, State: j.State, Provider: j.CurrentProvider, Worktree: j.WorktreePath, TerminalHandle: j.TerminalHandle,
+			Backlog: j.Backlog, FailoverCount: j.FailoverCount, CreatedAt: j.CreatedAt.UTC(), UpdatedAt: j.UpdatedAt.UTC()})
 		if j.Backlog {
 			doc.BacklogJobs[j.State]++
 		}
