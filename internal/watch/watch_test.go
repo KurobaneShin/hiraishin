@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -818,5 +820,48 @@ exit 1
 	}
 	if limits["grok"] != 1 || limits["agy"] != 1 {
 		t.Errorf("degraded limits per provider = %v, want one each: %+v", limits, atts)
+	}
+}
+
+func TestJobThatExitsBetweenTheChecksIsCompleted(t *testing.T) {
+	f := setupWith(t, grokCfgText, map[string]string{"grok": "exit 0", "agy": "exit 0"})
+	job := f.submit("default")
+	_, atts := f.job(job.ID)
+	dir := atts[0].Dir
+	pgidFile, exitFile := filepath.Join(dir, dispatch.PgidFile), filepath.Join(dir, dispatch.ExitFile)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, done, _ := dispatch.ExitCode(dir); done && !dispatch.Alive(dir) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the agent did not exit")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	pgid, err := os.ReadFile(pgidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Remove(exitFile), os.Remove(pgidFile), syscall.Mkfifo(pgidFile, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	exits := make(chan error, 1)
+	go func() {
+		w, err := os.OpenFile(pgidFile, os.O_WRONLY, 0)
+		if err != nil {
+			exits <- err
+			return
+		}
+		err = os.WriteFile(exitFile, []byte("0\n"), 0o600)
+		_, werr := w.Write(pgid)
+		exits <- errors.Join(err, werr, w.Close())
+	}()
+	_, tickErr := f.w.Tick(context.Background())
+	if err := errors.Join(tickErr, <-exits, os.Remove(pgidFile), os.WriteFile(pgidFile, pgid, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if j, atts := f.job(job.ID); j.State != ledger.JobCompletedState {
+		t.Fatalf("job that exited 0 while the watcher checked it = %s, attempts %+v", j.State, atts)
 	}
 }
