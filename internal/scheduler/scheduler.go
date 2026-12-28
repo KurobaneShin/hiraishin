@@ -19,7 +19,7 @@ const (
 	PreferBonus       = 0.15
 	DegradedPenalty   = 0.08
 	NeutralExpiry     = 0.50
-	expiryGain        = 1.6
+	expiryScalePct    = 5.0
 	minTimeFrac       = 0.05
 	weeklyHours       = 168
 	scarcityBaseShare = 0.6
@@ -94,23 +94,24 @@ type Features struct {
 }
 
 type Candidate struct {
-	Provider        string    `json:"provider"`
-	Status          string    `json:"status"`
-	Rejections      []string  `json:"rejections"`
-	State           string    `json:"state"`
-	Features        *Features `json:"features"`
-	Weighted        *Features `json:"weighted"`
-	OrderBonus      float64   `json:"order_bonus"`
-	PreferBonus     float64   `json:"prefer_bonus"`
-	DegradedPenalty float64   `json:"degraded_penalty"`
-	LearnDelta      float64   `json:"learn_delta"`
-	Score           float64   `json:"score"`
-	ExpiryNeutral   bool      `json:"expiry_neutral"`
-	ExpiryLimitedBy string    `json:"expiry_limited_by,omitempty"`
-	Windows         []Window  `json:"windows"`
-	ActiveJobs      int       `json:"active_jobs"`
-	MaxConcurrent   int       `json:"max_concurrent"`
-	busy            bool
+	Provider          string    `json:"provider"`
+	Status            string    `json:"status"`
+	Rejections        []string  `json:"rejections"`
+	State             string    `json:"state"`
+	Features          *Features `json:"features"`
+	Weighted          *Features `json:"weighted"`
+	OrderBonus        float64   `json:"order_bonus"`
+	PreferBonus       float64   `json:"prefer_bonus"`
+	DegradedPenalty   float64   `json:"degraded_penalty"`
+	LearnDelta        float64   `json:"learn_delta"`
+	Score             float64   `json:"score"`
+	ExpiryNeutral     bool      `json:"expiry_neutral"`
+	ExpiryLimitedBy   string    `json:"expiry_limited_by,omitempty"`
+	NearLimitHeadroom bool      `json:"near_limit_headroom,omitempty"`
+	Windows           []Window  `json:"windows"`
+	ActiveJobs        int       `json:"active_jobs"`
+	MaxConcurrent     int       `json:"max_concurrent"`
+	busy              bool
 }
 
 type Decision struct {
@@ -317,7 +318,9 @@ func evaluate(req Request, role config.Role, roleName, pin string, w config.Weig
 		c.PreferBonus = PreferBonus
 	}
 	if state == ledger.StateDegraded {
-		c.DegradedPenalty = DegradedPenalty
+		if c.NearLimitHeadroom = nearLimitHeadroom(req, p, l.byID); !c.NearLimitHeadroom {
+			c.DegradedPenalty = DegradedPenalty
+		}
 	}
 	if bound := cfg.Learning.MaxDelta; cfg.Learning.Enabled && bound > 0 {
 		c.LearnDelta = clamp(req.LearnDeltas[p.ID], -bound, bound)
@@ -334,13 +337,15 @@ func features(p Provider, now time.Time) (Features, bool, string) {
 	f.Expiry, f.Scarcity = NeutralExpiry, 1-float64(p.Config.ScarcityTier-1)/4
 	neutral, limitedBy := true, ""
 	if w, ok := shortestMeasured(p.Windows); ok {
-		left := 100 - *w.UsedPct
-		if room, by := roomBeyondPace(w, p.Windows, now); room < left {
-			left, limitedBy = room, by
+		lost := 100 - *w.UsedPct
+		if w.Forecast != nil {
+			lost *= w.Forecast.PerishableWasteRisk
 		}
-		rem := left / 100
+		if room, by := roomBeyondPace(w, p.Windows, now); room <= lost+1e-9 {
+			lost, limitedBy = min(lost, room), by
+		}
 		frac := clamp(w.ResetsAt.Sub(now).Hours()/w.DurationHours, minTimeFrac, 1)
-		f.Expiry, neutral = clamp(rem*(1-frac)*expiryGain, 0, 1), false
+		f.Expiry, neutral = (1-frac)*(1-math.Exp(-lost/expiryScalePct)), false
 	}
 	for _, w := range p.Windows {
 		if w.UsedPct != nil && (w.Name == "weekly" || w.DurationHours >= weeklyHours) {

@@ -603,12 +603,13 @@ For each surviving candidate $p$, four features are normalized to $[0.0, 1.0]$:
    $$Q_p = \frac{\text{quality\_tier}_p - 1}{4}$$
 2. **Expiry / Perishable Urgency ($E_p$):**
    Evaluated across the provider's shortest active rolling/fixed window $w$ (typically `5h` or `daily_rpd`):
-   $$\text{rem}_w = \frac{100 - \text{used\_pct}_w}{100}, \qquad \text{time\_frac}_w = \text{clamp}\left(\frac{\text{time\_to\_reset}_w}{\text{duration}_w}, 0.05, 1.0\right)$$
-   $$E_p = \text{clamp}\left(\text{rem}_w \cdot (1 - \text{time\_frac}_w) \cdot 1.6,\; 0.0,\; 1.0\right)$$
-   Interpretation: a window with 70% remaining and only 15% of its time left before reset scores near $1.0$ (high waste risk if unused); a nearly empty window or a freshly reset window scores low. If `used_pct` or `resets_at` is unknown, $E_p = 0.50$ (neutral) and `confidence` is flagged in `why`.
+   $$\text{lost}_w = (100 - \text{used\_pct}_w) \cdot \text{waste\_risk}_w, \qquad \text{time\_frac}_w = \text{clamp}\left(\frac{\text{time\_to\_reset}_w}{\text{duration}_w}, 0.05, 1.0\right)$$
+   $$E_p = (1 - \text{time\_frac}_w) \cdot \left(1 - e^{-\text{lost}_w / 5}\right)$$
+   $\text{lost}_w$ is the percentage that `status` shows as "left unused at reset". $\text{waste\_risk}_w = 1$ without a burn forecast.
+   Interpretation: a weekly window that resets in 10 hours with 14% left unused scores $0.88$; a window that the current burn uses up before the reset scores $0$, and a freshly reset window scores low. If `used_pct` or `resets_at` is unknown, $E_p = 0.50$ (neutral) and `confidence` is flagged in `why`.
 
-   A longer window that outlasts $w$ caps $\text{rem}_w$ at the room it leaves beyond its own pace, converted with the two burn rates:
-   $$\text{room}_w = \text{spare}_o \cdot \frac{\text{burn}_w}{\text{burn}_o}, \qquad \text{rem}_w = \frac{\min(100 - \text{used\_pct}_w,\ \text{room}_w)}{100}$$
+   A longer window that outlasts $w$ caps $\text{lost}_w$ at the room it leaves beyond its own pace, converted with the two burn rates:
+   $$\text{room}_w = \text{spare}_o \cdot \frac{\text{burn}_w}{\text{burn}_o}, \qquad \text{lost}_w \le \text{room}_w$$
    $\text{spare}_o$ is what $o$ leaves unused at its reset at the current burn. $\text{room}_w = 0$ when $o$ is at 100% or runs out before its reset: the short window cannot be spent, so it is not urgent. Without a burn forecast for both windows the cap does not apply. `why` shows "<window> runs out first" or "capped by the room <window> leaves" and the decision row records `expiry_limited_by`. The forecast is read outside the ledger write lock.
 3. **Scarcity Preservation ($S_p$):**
    Rewards using less scarce pools and penalizes burning pools whose weekly cap is already tight:
@@ -633,7 +634,7 @@ $$\text{Score}(p, r) = w_Q Q_p + w_E E_p + w_S S_p + w_L L_p + B_{\text{order}}(
 
 Where:
 - $B_{\text{order}}(p, r) = 0.03 \cdot \left(1 - \frac{\text{index}(p, r.\text{allowed\_providers})}{\max(1, |r.\text{allowed\_providers}| - 1)}\right)$ is a gentle tie-breaker honoring the user's written order in `allowed_providers`.
-- $P_{\text{degraded}}(p) = 0.08$ if `p.state == DEGRADED`, else `0.0`.
+- $P_{\text{degraded}}(p) = 0.08$ if `p.state == DEGRADED`, else `0.0`. It is also `0.0` when every window at or above `warn_used_pct` has a measured burn per job and the quota brake projection for one more job stays below `reserve_used_pct`. `why` then shows "near limit (headroom ok)" and the decision row records `near_limit_headroom`.
 - $\Delta_{\text{learn}}(p, r) \in [-\text{max\_delta}, +\text{max\_delta}]$ is the bounded learning adjustment (`0.0` if learning is disabled or `samples < min_samples`).
 
 ## Bounded Learning and Freezing

@@ -254,6 +254,10 @@
         "degraded_penalty": {
           "type": "number"
         },
+        "near_limit_headroom": {
+          "description": "A window is at or above warn_used_pct, but one more job stays below reserve_used_pct, so no penalty applies. Absent when false.",
+          "type": "boolean"
+        },
         "learn_delta": {
           "type": "number"
         },
