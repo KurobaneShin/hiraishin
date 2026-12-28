@@ -692,3 +692,131 @@ func TestCompletedJobRecordsItsBurnPerWindow(t *testing.T) {
 		t.Fatalf("job burns = %+v, want one 5h measurement of 30%%/h over 20 min", burns)
 	}
 }
+
+const grokCfgText = `
+schema_version = 1
+[general]
+active_profile = "burn-expiring-first"
+[providers.grok]
+harness = "grok-build"
+quality_tier = 4
+scarcity_tier = 2
+speed_tier = 4
+[[providers.grok.windows]]
+name = "weekly"
+kind = "fixed_reset"
+duration_hours = 168
+[providers.agy]
+harness = "antigravity-agy"
+quality_tier = 4
+scarcity_tier = 3
+speed_tier = 4
+[[providers.agy.windows]]
+name = "5h"
+kind = "rolling"
+duration_hours = 5
+[roles.default]
+allowed_providers = ["grok", "agy"]
+min_quality_tier = 3
+[roles.strict]
+allowed_providers = ["grok", "agy"]
+min_quality_tier = 3
+never_switch_mid_task = true
+`
+
+const grokRetryDeadline = `echo '{"type":"system","subtype":"init","session_id":"sess-grok"}'
+echo 'Error: Internal error: {"message": "The model did not answer within 300s, the headless retry deadline.", "error_kind": "retry_deadline"}' >&2
+exit 1
+`
+
+func TestGrokRetryDeadlineResumesTheSessionAfterTheCooldown(t *testing.T) {
+	f := setupWith(t, grokCfgText, map[string]string{
+		"grok": `if [ "$6" = "--resume" ]; then echo "$7" > resumed-session.txt; printf '%s' "$2" > continue-prompt.txt; exit 0; fi
+` + grokRetryDeadline,
+		"agy": "touch agy-ran",
+	})
+	job := f.submit("default")
+	f.tickUntil("WAITING_QUOTA", func() bool { j, _ := f.job(job.ID); return j.State == ledger.JobWaitingQuotaState })
+	if _, atts := f.job(job.ID); len(atts) != 1 || atts[0].ProviderID != "grok" || atts[0].ExitReason != "provider_degraded" {
+		t.Fatalf("attempts after the retry deadline = %+v", atts)
+	}
+	f.clock.add(31 * time.Second)
+	f.tickUntil("COMPLETED", f.state(job.ID))
+	_, atts := f.job(job.ID)
+	if len(atts) != 2 || atts[1].ProviderID != "grok" {
+		t.Fatalf("attempts = %+v", atts)
+	}
+	if b, _ := os.ReadFile(filepath.Join(job.WorktreePath, "resumed-session.txt")); string(b) != "sess-grok\n" {
+		t.Errorf("resumed session = %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(job.WorktreePath, "continue-prompt.txt")); !strings.Contains(string(b), "retry_deadline") {
+		t.Errorf("continue prompt lacks the overload line: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(job.WorktreePath, "agy-ran")); err == nil {
+		t.Error("agy ran although grok could resume its own session")
+	}
+}
+
+func TestRepeatedGrokRetryDeadlinesFailOverToAnotherProvider(t *testing.T) {
+	f := setupWith(t, grokCfgText, map[string]string{
+		"grok": grokRetryDeadline,
+		"agy":  "exit 0",
+	})
+	job := f.submit("default")
+	f.tickUntil("COMPLETED", func() bool { f.clock.add(31 * time.Second); return f.state(job.ID)() })
+	_, atts := f.job(job.ID)
+	if len(atts) != maxDegradedResumes+2 || atts[len(atts)-1].ProviderID != "agy" {
+		t.Fatalf("attempts = %+v", atts)
+	}
+	for i, a := range atts[:maxDegradedResumes] {
+		if a.ProviderID != "grok" || a.ExitReason != "provider_degraded" {
+			t.Errorf("attempt %d = %s %q, want a grok resume", i, a.ProviderID, a.ExitReason)
+		}
+	}
+	if a := atts[maxDegradedResumes]; a.ProviderID != "grok" || a.ExitReason != "provider_degraded_limit" {
+		t.Errorf("last grok attempt = %s %q", a.ProviderID, a.ExitReason)
+	}
+}
+
+func TestRepeatedGrokRetryDeadlinesFailANeverSwitchJob(t *testing.T) {
+	f := setupWith(t, grokCfgText, map[string]string{"grok": grokRetryDeadline, "agy": "touch agy-ran"})
+	job := f.submit("strict")
+	f.tickUntil("FAILED", func() bool {
+		f.clock.add(31 * time.Second)
+		j, _ := f.job(job.ID)
+		return j.State == ledger.JobFailedState
+	})
+	if _, atts := f.job(job.ID); len(atts) != maxDegradedResumes+1 || atts[len(atts)-1].ExitReason != "process_error" {
+		t.Fatalf("attempts = %+v", atts)
+	}
+	if _, err := os.Stat(filepath.Join(job.WorktreePath, "agy-ran")); err == nil {
+		t.Error("never_switch job moved to agy")
+	}
+}
+
+func TestJobFailsWhenEveryProviderKeepsExitingDegraded(t *testing.T) {
+	overloaded := `echo '{"type":"system","subtype":"init","session_id":"sess-grok"}'
+echo '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}' >&2
+exit 1
+`
+	f := setupWith(t, strings.Replace(grokCfgText, `harness = "antigravity-agy"`, `harness = "claude-code"`, 1), map[string]string{"grok": grokRetryDeadline, "claude": overloaded})
+	job := f.submit("default")
+	f.tickUntil("FAILED", func() bool {
+		f.clock.add(2 * time.Minute)
+		j, atts := f.job(job.ID)
+		if len(atts) > 12 {
+			t.Fatalf("the job keeps moving between overloaded providers: %d attempts", len(atts))
+		}
+		return j.State == ledger.JobFailedState
+	})
+	_, atts := f.job(job.ID)
+	limits := map[string]int{}
+	for _, a := range atts {
+		if a.ExitReason == exitDegradedLimit {
+			limits[a.ProviderID]++
+		}
+	}
+	if limits["grok"] != 1 || limits["agy"] != 1 {
+		t.Errorf("degraded limits per provider = %v, want one each: %+v", limits, atts)
+	}
+}
