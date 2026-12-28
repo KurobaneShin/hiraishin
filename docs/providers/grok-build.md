@@ -51,7 +51,7 @@ Two `grok-build` jobs died this way on 2026-12-07. `grok.overloaded` classifies 
 
 1. The attempt ends with `exit_reason = provider_degraded` and the job goes to `FAILING_OVER`.
 2. The job waits in `WAITING_QUOTA` until the provider cooldown ends, then relaunches on the same provider with `--resume <session_id>` and the continue prompt. The overload line is the stated reason.
-3. The fourth degraded exit of the same job ends as `provider_degraded_limit`. The job then fails over to another allowed provider outside the `grok` pool, with the cross-provider resume prompt. A `never_switch_mid_task` job fails instead.
+3. The fourth degraded exit of the same job ends as `provider_degraded_limit`. The job then fails over to another allowed provider outside the `grok` pool, with the cross-provider resume prompt. A `never_switch_mid_task` job fails instead. When a provider that already ended with `provider_degraded_limit` in this job exits degraded again, the job fails, so it cannot move between overloaded providers forever.
 
 With no session id seen, the first degraded exit already fails over to another provider. The rule lives in `internal/watch/watch.go` and applies to every harness, not only `grok-build`.
 

@@ -225,11 +225,11 @@ func (w *Watcher) check(ctx context.Context, job ledger.JobRow, att ledger.Attem
 		return nil
 	}
 	if degraded {
-		exitReason, err := w.degradedExitReason(ctx, job.ID)
+		exitReason, err := w.degradedExitReason(ctx, job.ID, att.ProviderID)
 		if err != nil {
 			return err
 		}
-		if exitReason == exitDegraded || !job.NeverSwitch {
+		if exitReason == exitDegraded || (exitReason == exitDegradedLimit && !job.NeverSwitch) {
 			evs = append(evs, w.burnEvents(ctx, job.ID, att, e.Now())...)
 			evs = append(evs, ledger.Event{JobID: job.ID, ProviderID: att.ProviderID, Source: ledger.SourceWatcher, Payload: ledger.FailoverStarted{
 				AttemptID: att.ID, FromProvider: att.ProviderID, Reason: degradedReason, ExitReason: exitReason, HeadCommit: cp.Head, DirtyFiles: cp.Dirty,
@@ -256,15 +256,18 @@ func (w *Watcher) check(ctx context.Context, job ledger.JobRow, att ledger.Attem
 	return nil
 }
 
-func (w *Watcher) degradedExitReason(ctx context.Context, jobID string) (string, error) {
+func (w *Watcher) degradedExitReason(ctx context.Context, jobID, providerID string) (string, error) {
 	atts, err := w.engine.Ledger.Reader().Attempts(ctx, jobID)
 	if err != nil {
 		return "", err
 	}
 	resumes := 0
 	for _, a := range atts {
-		if a.ExitReason == exitDegraded {
+		switch {
+		case a.ExitReason == exitDegraded:
 			resumes++
+		case a.ExitReason == exitDegradedLimit && a.ProviderID == providerID:
+			return "", nil
 		}
 	}
 	if resumes >= maxDegradedResumes {

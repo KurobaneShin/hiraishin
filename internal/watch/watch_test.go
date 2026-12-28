@@ -793,3 +793,30 @@ func TestRepeatedGrokRetryDeadlinesFailANeverSwitchJob(t *testing.T) {
 		t.Error("never_switch job moved to agy")
 	}
 }
+
+func TestJobFailsWhenEveryProviderKeepsExitingDegraded(t *testing.T) {
+	overloaded := `echo '{"type":"system","subtype":"init","session_id":"sess-grok"}'
+echo '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}' >&2
+exit 1
+`
+	f := setupWith(t, strings.Replace(grokCfgText, `harness = "antigravity-agy"`, `harness = "claude-code"`, 1), map[string]string{"grok": grokRetryDeadline, "claude": overloaded})
+	job := f.submit("default")
+	f.tickUntil("FAILED", func() bool {
+		f.clock.add(2 * time.Minute)
+		j, atts := f.job(job.ID)
+		if len(atts) > 12 {
+			t.Fatalf("the job keeps moving between overloaded providers: %d attempts", len(atts))
+		}
+		return j.State == ledger.JobFailedState
+	})
+	_, atts := f.job(job.ID)
+	limits := map[string]int{}
+	for _, a := range atts {
+		if a.ExitReason == exitDegradedLimit {
+			limits[a.ProviderID]++
+		}
+	}
+	if limits["grok"] != 1 || limits["agy"] != 1 {
+		t.Errorf("degraded limits per provider = %v, want one each: %+v", limits, atts)
+	}
+}
