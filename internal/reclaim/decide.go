@@ -9,8 +9,8 @@ import (
 )
 
 var cacheDirs = map[string]bool{
-	".cpcache": true, ".gradle": true, ".mypy_cache": true, ".next": true, ".nuxt": true, ".pytest_cache": true,
-	".ruff_cache": true, ".svelte-kit": true, ".turbo": true, ".venv": true, "__pycache__": true, "dist": true,
+	".cpcache": true, ".gradle": true, ".mypy_cache": true, ".next": true, ".nuxt": true, ".output": true, ".pytest_cache": true,
+	".ruff_cache": true, ".svelte-kit": true, ".tanstack": true, ".turbo": true, ".venv": true, "__pycache__": true, "dist": true,
 	"graphify-out": true, "node_modules": true, "target": true,
 }
 
@@ -24,13 +24,16 @@ type facts struct {
 	GitError   string
 	HeadLog    time.Time
 	JobUpdated time.Time
+	Pending    string
 	Changes    []string
 	Hidden     []string
 	Submodule  string
 	Default    string
 	Merged     bool
 	Orphan     string
+	Nested     string
 	Ignored    []string
+	IgnoredTop []string
 }
 
 func inUse(f facts, cutoff time.Time) string {
@@ -58,6 +61,8 @@ func decide(f facts, cutoff time.Time) (bool, string) {
 	switch {
 	case f.GitError != "":
 		return false, "git: " + f.GitError
+	case f.Pending != "":
+		return false, "its git directory holds " + f.Pending + ", from an unfinished operation"
 	case len(f.Changes) > 0:
 		return false, "uncommitted changes: " + f.Changes[0]
 	case len(f.Hidden) > 0:
@@ -67,26 +72,28 @@ func decide(f facts, cutoff time.Time) (bool, string) {
 	case !f.Merged:
 		return false, "not merged into " + f.Default
 	case f.Orphan != "":
-		return false, "detached HEAD reflog holds unreachable commit " + f.Orphan
+		return false, "only this worktree reaches commit " + f.Orphan
+	case f.Nested != "":
+		return false, "another git repository is inside it: " + f.Nested
 	}
-	if reason := precious(f.Ignored); reason != "" {
+	if reason := precious(f.Ignored, f.IgnoredTop); reason != "" {
 		return false, reason
 	}
 	return true, "merged into " + f.Default + ", idle since " + f.HeadLog.UTC().Format(time.DateOnly)
 }
 
-func precious(ignored []string) string {
-	other := ""
-	for _, p := range ignored {
+func precious(ignored, top []string) string {
+	for _, p := range slices.Concat(ignored, top) {
 		parts := strings.Split(p, "/")
-		dirs := parts[:len(parts)-1]
-		name := path.Base(p)
-		if (name == ".env" || strings.HasPrefix(name, ".env.")) && !slices.ContainsFunc(dirs, func(d string) bool { return slices.Contains(dependencyDirs, d) }) {
+		name := parts[len(parts)-1]
+		if (name == ".env" || strings.HasPrefix(name, ".env.")) && !slices.ContainsFunc(parts, func(d string) bool { return slices.Contains(dependencyDirs, d) }) {
 			return "ignored environment file " + p
 		}
-		if other == "" && !slices.ContainsFunc(dirs, func(d string) bool { return cacheDirs[d] }) {
-			other = "ignored path that is not a known cache: " + p
-		}
 	}
-	return other
+	if i := slices.IndexFunc(top, notCache); i >= 0 {
+		return "ignored path that is not a known cache: " + top[i]
+	}
+	return ""
 }
+
+func notCache(p string) bool { return !strings.HasSuffix(p, "/") || !cacheDirs[path.Base(p)] }

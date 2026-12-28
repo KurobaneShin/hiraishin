@@ -193,7 +193,7 @@ func (sc scanner) classify(ctx context.Context, s snapshot, c checkout, err erro
 	remove, reason := decide(f, sc.o.Cutoff)
 	item := Item{Path: c.root, Action: ActionKeep, Reason: reason}
 	if remove {
-		item.Action, item.Bytes = ActionRemove, size(c.root)
+		item.Action = ActionRemove
 	}
 	return item
 }
@@ -262,8 +262,14 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		}
 		seen[c.root] = true
 		item := sc.classify(ctx, s, c, err)
-		if o.Apply && item.Action == ActionRemove {
-			item = sc.remove(ctx, c.root, s.orcaErr == nil)
+		if item.Action == ActionRemove {
+			bytes := size(c.root)
+			if o.Apply {
+				item = sc.remove(ctx, c.root, s.orcaErr == nil)
+			}
+			if item.Action != ActionKeep {
+				item.Bytes = bytes
+			}
 		}
 		rep.Worktrees = append(rep.Worktrees, item)
 	}

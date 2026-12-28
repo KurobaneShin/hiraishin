@@ -17,6 +17,8 @@ import (
 
 const fetchTimeout = 60 * time.Second
 
+var pendingState = []string{"rebase-merge", "rebase-apply", "sequencer", "MERGE_HEAD", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"}
+
 var redirectingEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"}
 
 func git(ctx context.Context, dir string, argv ...string) (string, int, error) {
@@ -125,6 +127,12 @@ func (c checkout) readUse(f *facts) error {
 }
 
 func (c checkout) readWork(ctx context.Context, open func() repo, f *facts) error {
+	for _, name := range pendingState {
+		if _, err := os.Lstat(filepath.Join(c.gitDir, name)); !errors.Is(err, fs.ErrNotExist) {
+			f.Pending = name
+			return err
+		}
+	}
 	status, err := gitOut(ctx, c.root, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
 		return err
@@ -183,35 +191,56 @@ func (c checkout) merged(ctx context.Context, def string) (bool, error) {
 }
 
 func (c checkout) orphan(ctx context.Context) (string, error) {
-	_, code, err := git(ctx, c.root, "symbolic-ref", "--quiet", "HEAD")
-	if code != 1 {
-		return "", err
-	}
 	log, err := gitOut(ctx, c.root, "reflog", "show", "--format=%H", "HEAD")
 	if err != nil {
 		return "", err
 	}
+	argv := append([]string{"rev-list", "--max-count=1", "HEAD"}, unique(log)...)
+	argv = append(argv, "--not", "--branches", "--tags", "--remotes")
+	branch, code, err := git(ctx, c.root, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil && code != 1 {
+		return "", err
+	}
+	if err == nil {
+		kept, err := gitOut(ctx, c.root, "reflog", "show", "--format=%H", branch)
+		if err != nil {
+			return "", err
+		}
+		argv = append(argv, unique(kept)...)
+	}
+	return gitOut(ctx, c.root, argv...)
+}
+
+func unique(log string) []string {
 	shas := strings.Fields(log)
 	slices.Sort(shas)
-	argv := append([]string{"rev-list", "--max-count=1"}, slices.Compact(shas)...)
-	return gitOut(ctx, c.root, append(argv, "--not", "--branches", "--tags", "--remotes", "HEAD")...)
+	return slices.Compact(shas)
 }
 
 func (c checkout) ignored(ctx context.Context, f *facts) error {
-	out, err := gitOut(ctx, c.root, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
-	if err != nil {
+	list := func(flags ...string) ([]string, error) {
+		out, err := gitOut(ctx, c.root, append([]string{"ls-files", "--others", "--ignored", "--exclude-standard", "-z"}, flags...)...)
+		return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), err
+	}
+	var err error
+	if f.IgnoredTop, err = list("--directory"); err != nil {
 		return err
 	}
-	for p := range strings.SplitSeq(out, "\x00") {
-		if p == "" {
-			continue
-		}
-		if cacheDirs[filepath.Base(p)] {
+	for i, p := range f.IgnoredTop {
+		if cacheDirs[filepath.Base(p)] && !strings.HasSuffix(p, "/") {
 			if info, err := os.Lstat(filepath.Join(c.root, p)); err == nil && info.Mode()&fs.ModeSymlink != 0 {
-				p += "/"
+				f.IgnoredTop[i] = p + "/"
 			}
 		}
-		f.Ignored = append(f.Ignored, p)
+	}
+	if slices.ContainsFunc(f.IgnoredTop, notCache) {
+		return nil
+	}
+	if f.Ignored, err = list(); err != nil {
+		return err
+	}
+	if i := slices.IndexFunc(f.Ignored, func(p string) bool { return strings.HasSuffix(p, "/") }); i >= 0 {
+		f.Nested = f.Ignored[i]
 	}
 	return nil
 }

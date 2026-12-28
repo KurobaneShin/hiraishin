@@ -57,7 +57,7 @@ func newCleanFixture(t *testing.T) *cleanFixture {
 	seed := filepath.Join(root, "seed")
 	f.git(root, "init", "-q", "-b", "main", seed)
 	f.file(filepath.Join(seed, "README"), "one\n", 0o600)
-	f.file(filepath.Join(seed, ".gitignore"), "node_modules\ndist/\n.env\nsecret.txt\n", 0o600)
+	f.file(filepath.Join(seed, ".gitignore"), "node_modules\ndist/\n.env\nsecret.txt\ndata/\n", 0o600)
 	f.git(seed, "add", "-A")
 	f.git(seed, "commit", "-qm", "seed")
 	f.git(root, "clone", "-q", "--bare", seed, filepath.Join(root, "origin.git"))
@@ -216,11 +216,41 @@ func TestCleanKeepReasons(t *testing.T) {
 			commit(f, wt, "feature")
 			f.idle(wt)
 		}},
-		{"orphaned detached commit", "unreachable commit", func(f *cleanFixture, wt string) {
+		{"orphaned detached commit", "only this worktree reaches", func(f *cleanFixture, wt string) {
 			f.git(wt, "checkout", "-q", "--detach")
 			commit(f, wt, "lost")
 			f.git(wt, "checkout", "-q", "--detach", "origin/main")
 			f.idle(wt)
+		}},
+		{"detached work before returning to the branch", "only this worktree reaches", func(f *cleanFixture, wt string) {
+			f.git(wt, "checkout", "-q", "--detach")
+			commit(f, wt, "lost")
+			f.git(wt, "checkout", "-q", "a")
+			f.idle(wt)
+		}},
+		{"empty commit on a detached HEAD", "only this worktree reaches", func(f *cleanFixture, wt string) {
+			f.git(wt, "checkout", "-q", "--detach")
+			f.git(wt, "commit", "-q", "--allow-empty", "-m", "notes")
+			f.idle(wt)
+		}},
+		{"stopped rebase with an autostash", "holds rebase-merge", func(f *cleanFixture, wt string) {
+			commit(f, wt, "one")
+			f.git(wt, "push", "-q", "origin", "HEAD:main")
+			f.file(filepath.Join(wt, "README"), "hours of edits\n", 0o600)
+			f.git(wt, "-c", "sequence.editor=sed -i 1ibreak", "rebase", "-q", "-i", "--autostash", "HEAD~1")
+			if status := f.git(wt, "status", "--porcelain"); status != "" {
+				f.t.Fatalf("status = %q, want the edits hidden in the autostash", status)
+			}
+			f.idle(wt)
+		}},
+		{"repository in a build directory", "another git repository is inside it: dist/", func(f *cleanFixture, wt string) {
+			f.git(wt, "clone", "-q", filepath.Join(f.root, "origin.git"), "dist")
+		}},
+		{"linked worktree in a dependency directory", "another git repository is inside it: node_modules/inner/", func(f *cleanFixture, wt string) {
+			f.git(f.main, "worktree", "add", "-q", "-b", "inner", filepath.Join(wt, "node_modules", "inner"), "origin/main")
+		}},
+		{"cache name inside other ignored data", "not a known cache: data/", func(f *cleanFixture, wt string) {
+			f.file(filepath.Join(wt, "data", "dist", "labels.csv"), "x", 0o600)
 		}},
 		{"unknown ignored file", "not a known cache: secret.txt", func(f *cleanFixture, wt string) { f.file(filepath.Join(wt, "secret.txt"), "x", 0o600) }},
 		{"env file", "environment file .env", func(f *cleanFixture, wt string) { f.file(filepath.Join(wt, ".env"), "x", 0o600) }},
@@ -327,6 +357,18 @@ func TestCleanRemovesMergedWork(t *testing.T) {
 			f.git(f.main, "rev-parse", "--verify", "refs/heads/a")
 		})
 	}
+}
+
+func TestCleanRemovesAfterAnAmend(t *testing.T) {
+	f := newCleanFixture(t)
+	wt := f.worktree("a")
+	f.file(filepath.Join(wt, "one"), "1", 0o600)
+	f.git(wt, "add", "one")
+	f.git(wt, "commit", "-qm", "first try")
+	f.git(wt, "commit", "-q", "--amend", "-m", "second try")
+	f.git(wt, "push", "-q", "origin", "HEAD:main")
+	f.idle(wt)
+	f.expect(f.clean(0, "--apply"), wt, "removed", "merged into origin/main")
 }
 
 func TestCleanRemovesDetachedAndSymlinkedCache(t *testing.T) {

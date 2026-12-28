@@ -50,10 +50,10 @@ A worktree is removed only if all of these hold. Otherwise it is kept, and the f
 2. It is not locked by git and not pinned in Orca.
 3. No process has its working directory inside it (checked where `/proc` exists).
 4. Its HEAD reflog and its newest job are both older than `--older-than` (default `14d`).
-5. It has no uncommitted or untracked files, no `skip-worktree` or `assume-unchanged` file, and no checked-out submodule.
+5. It has no uncommitted or untracked files, no `skip-worktree` or `assume-unchanged` file, no checked-out submodule, and no unfinished rebase, merge, cherry-pick, revert or bisect.
 6. It is merged into the default branch of origin, by ancestry or by squash (merging it would change nothing).
-7. With a detached HEAD, its reflog holds no commit that only this worktree can reach.
-8. Every ignored path is inside a known cache or build directory (the `cacheDirs` table in `internal/reclaim/decide.go`). A `.env` keeps the worktree.
+7. No commit in its HEAD reflog is reachable only from there. Commits in the reflog of its branch are fine, because the branch is kept.
+8. No other git repository is inside it, and every ignored path is a known cache or build directory (the `cacheDirs` table in `internal/reclaim/decide.go`). A `.env` keeps the worktree.
 
 Removal uses `orca-ide worktree rm` for Orca worktrees and `git worktree remove` for the rest, never with `--force`. The branch is kept. Each worktree is checked again right before its removal. A failed removal does not stop the others, and the exit code is then `1`.
 
